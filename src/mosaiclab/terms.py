@@ -101,3 +101,67 @@ def run_terms(folder: Path, wordlist: Path, out: Path):
     )
     write_json(out / "prediction.json", choices)
     return choices
+
+
+def point_terms(table: Path, prediction: Path, wordlist: Path, out: Path):
+    """Check conservative domain replacements against a measured point layout.
+
+    Convert visual cost increments into the equivalent error with scale 1.
+    Keep all encodable trials in the search penalty, including two-letter
+    distractions, but permit changes only for terms of at least three Hanzi.
+    """
+    meta = read_json(table / "substitutions.json")
+    texts = read_json(prediction)
+    chars = meta["charset"]
+    words = [s.strip() for s in wordlist.read_text(encoding="utf-8-sig").splitlines()]
+    lexicon = compile_terms(words, chars)
+    if not lexicon:
+        raise ValueError("词表没有可编码的多字词")
+    keys = [row["id"] for row in meta["lines"]]
+    if not isinstance(texts, dict) or len(keys) != len(set(keys)) or set(keys) != set(texts):
+        raise ValueError("替换表与预测行号不一致")
+    records = []
+    output = {}
+    with np.load(table / "deltas.npz", allow_pickle=False) as arrays:
+        for row in meta["lines"]:
+            key = row["id"]
+            text = texts[key]
+            if not isinstance(text, str) or len(text) != len(row["text"]):
+                raise ValueError("预测和替换表必须等长")
+            matches, trials = [], 0
+            if text:
+                loss = np.asarray(arrays[row["array"]], dtype=float)
+                if loss.shape != (len(text), len(chars)) or (loss < 0).any():
+                    raise ValueError("替换代价矩阵不匹配")
+                candidates, trials = locate(np.sqrt(2 * loss), lexicon, limit=4, scale=1)
+                for candidate in candidates:
+                    term = candidate["term"]
+                    start = candidate["position"] - 1
+                    current = text[start : start + len(term)]
+                    if len(term) >= 3 and all("一" <= c <= "鿿" for c in term + current):
+                        matches.append(candidate)
+            guess = propose(text, matches, trials)
+            output[key] = guess
+            records.append(
+                dict(
+                    id=key,
+                    original=text,
+                    proposal=guess,
+                    trials=trials,
+                    threshold=math.log(max(1, trials)),
+                    matches=matches,
+                )
+            )
+    fresh(out)
+    write_json(
+        out / "terms.json",
+        dict(
+            words_sha256=digest(wordlist),
+            prediction_sha256=digest(prediction),
+            deltas_sha256=digest(table / "deltas.npz"),
+            terms=len(lexicon),
+            lines=records,
+        ),
+    )
+    write_json(out / "prediction.json", output)
+    return output

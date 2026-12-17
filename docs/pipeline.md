@@ -24,7 +24,7 @@ python scripts/pipeline.py runs/first/job.json --out runs/reviewed \
   --bert private/bert-base-chinese --sensitivity 0.05
 ```
 
-使用 [本地因果模型](rerank.md) 时加 `--causal`。缩写易断开时可试 `--latin-penalty 2`，需同时指定因果模型。使用 [本地掩码模型](masked.md) 校字时加 `--bert`。两个模型可以单独启用。可用 `--model-python /path/to/python` 指定另一环境的解释器，需包含 NumPy、PyTorch、Transformers 和 safetensors。所有模型均从本机加载。单点图校字使用 scale 1、margin 1.8、visual-limit 14，均值图采用校字脚本的默认参数。参数是在现有样本上试出的，换字体或消息类型应当复核。
+使用 [本地因果模型](rerank.md) 时加 `--causal`。缩写易断开时可试 `--latin-penalty 2`，需同时指定因果模型。使用 [本地掩码模型](masked.md) 校字时加 `--bert`。两个模型可以单独启用。可用 `--model-python /path/to/python` 指定另一环境的解释器，需包含 NumPy、PyTorch、Transformers 和 safetensors。所有模型均从本机加载。普通单点图校字使用 scale 1、margin 1.8、visual-limit 14，均值图采用校字脚本的默认参数。参数是在现有样本上试出的，换字体或消息类型应当复核。
 
 ## 单点图先估字宽
 
@@ -49,6 +49,34 @@ python scripts/pipeline.py runs/first/job.json --out runs/reviewed \
 - half_end 默认 false。启用后只允许部分句末标点采用半角裁边假设。多起点搜索时，其他起点比首个起点额外付出 offset_penalty，默认 1.5。column_cap 默认 13，限制第一轮单列异常点的影响。retain 默认 14，限制第二轮相对于最佳视觉代价的增量。
 - 此模式的 progress 是每像素前进奖励，slack 和 width_sigma 的单位为字号倍数。建议将 progress 设为约 0.19 起试。这里使用独立的类别先验，常规联合搜索的 category_weight、run_bonus 和 border 不参与第一遍字宽估计。若从边缘取到了气泡颜色，先重新检查行框。校准错误、极少的取样点和剪枝都可能导致原文丢失。
 
+### 通知中的日期和时间
+
+当同一张 point 图片含中文通知、日期、钟点或编号列表，可将上例的 `width_first` 换为下面的对象。这个分支默认关闭。英文和中文混排的聊天保留上面的普通搜索。
+
+```json
+{"latin": false, "half_end": true, "schedule": true}
+```
+
+1. 按年、月、日、星期、时刻、编号等整段尝试。每种字段再按逐字宽度分组，字宽不同的数值不会共用投影位置。年枚举 1990 到 2049，时刻覆盖全天分钟，整刻钟先验较高。这些都是搜索偏好，通用数字仍可能拼出其他结果。若最佳排版没有时间标志或行首编号，该行回退至普通字宽搜索。
+2. 用同图重复日期、区间先后顺序与星期关系检查结果。只在原来的数字或星期位置中选择视觉代价符合门槛的替换，不插入或删除字符。假如同图包含互不相关的年份，最好分开运行。无论是否启用 BERT，均输出日期复核记录。
+3. 传入 `--bert` 时以日期复核结果为起点，使用[通知校字模式](masked.md)，最多三轮。该设置作用于整张任务，包含没有日期的行。
+
+字段投影使用 `field_sigma` 0.095、每点代价上限 `field_cap` 7 和字段先验系数 `field_prior` 1.2。它们属于 width_first 对象，仅影响字段搜索。校验成功仍可能得到错误的日期。应检查原始候选和逐步变化，不能凭一致性确认具体时间。
+
+### 用话题词表找专名
+
+point 模式可在上述命令末尾加 `--wordlist private/words.txt`。模型校字后，程序用原替换矩阵检查所有可编码的多字词和起点。只允许三字及以上的纯汉字词替换等长的汉字片段，每字视觉代价不超过 8，合计得分还需超过所有试探次数的自然对数。每行最多接受一个词。固定字位原有的词表模式仍按其自身误差门槛运行。请只使用预先知道的话题和独立词表。
+
+### 单独验证模型提议
+
+若另一个模型读了候选表，先让它给出以行号为键、每行一个完整字符串的 JSON 对象。可只交有把握的行。对包含 substitute 目录的运行执行以下命令。
+
+```bash
+python -m mosaiclab.review runs/reading private/proposal.json --out runs/assisted --limit 1
+```
+
+与自动结果逐行比较。只有长度相同，且每处改动的原字符可评分、新字符视觉代价都在门槛内，才采纳整行。拒绝把问号、方框或星号作为新字符。审核记录在新目录的 audit.json，原预测保留。这里的门槛是替换表中相对该位最小值的代价，不能当作概率。相邻字共享像素，多处替换的整句仍需复查。建议单列模型辅助成绩，并保留模型收到的输入版本。
+
 ## 查看结果
 
 | 路径 | 内容 |
@@ -57,6 +85,8 @@ python scripts/pipeline.py runs/first/job.json --out runs/reviewed \
 | pipeline.json | 配置哈希、步骤与各步预测哈希 |
 | joint/joint.json | 布局与句子候选。可选 causal/ 保留整句重排记录 |
 | substitute/substitutions.json | 固定重排后选中的布局，逐字列出门槛内候选。deltas.npz 保留筛选前矩阵 |
+| dates/audit.json | 日期分支选定的参考年、支持次数与各位置调整 |
+| terms/terms.json | 词表匹配和替换记录 |
 | masked/audit.json | 掩码模型建议修改的字位、图像与语言分数变化 |
 | review.json | 开启 sensitivity 后，视觉首选翻转或有并列第一的字位 |
 | fixed/report.html | 固定字位报告。可选 terms/ 保留词表结果 |

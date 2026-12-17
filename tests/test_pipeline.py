@@ -38,8 +38,11 @@ class Pipeline(unittest.TestCase):
             opts = pipeline.options(self.args)
             self.assertEqual((opts.fixed, opts.k), (fixed, k))
             bad_args = ["--causal", str(self.base)] if fixed else ["--wordlist", "some-file"]
-            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
-                pipeline.options(self.args + bad_args)
+            if mode == "point":
+                self.assertIsNotNone(pipeline.options(self.args + bad_args).wordlist)
+            else:
+                with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                    pipeline.options(self.args + bad_args)
 
     def test_stages_and_provenance(self):
         write_json(self.job, {"mode": "point"})

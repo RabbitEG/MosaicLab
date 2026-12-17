@@ -53,3 +53,5 @@ dist/
 **/pipeline.json
 **/terms.json
 *.safetensors
+**/examples.json
+**/provenance.json

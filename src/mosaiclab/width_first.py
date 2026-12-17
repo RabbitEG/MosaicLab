@@ -22,8 +22,20 @@ class WidthOptions:
     offset_penalty: float = 1.5
     column_cap: float = 13.0
     retain: float = 14.0
+    schedule: bool = False
+    field_sigma: float = 0.095
+    field_cap: float = 7.0
+    field_prior: float = 1.2
 
     def __post_init__(self):
+        if type(self.schedule) is not bool or (self.schedule and self.latin):
+            raise ValueError("schedule 只支持不混排英文字母的行，请关闭 latin")
+        if not (
+            1e-6 <= self.field_sigma <= 10
+            and 0 < self.field_cap <= 100
+            and 0 <= self.field_prior <= 100
+        ):
+            raise ValueError("日期字段参数超出范围")
         if type(self.latin) is not bool or type(self.half_end) is not bool:
             raise ValueError("latin 和 half_end 应为布尔值")
         if not all(math.isfinite(v) and v >= 0 for v in (self.offset_penalty, self.retain)):
@@ -178,6 +190,20 @@ class WidthSearch:
                 break
         return sorted(states, key=lambda v: v[0])
 
+    def predecessors(self, prev, values, ids, use_lm):
+        # Keep the matrix bounded for all-white windows with many exact ties.
+        parents = np.full(len(ids), values.argmin(), dtype=int)
+        scores = np.full(len(ids), values.min())
+        if self.lm is not None and use_lm and self.cfg.lm_weight:
+            for first in range(0, len(ids), 128):
+                block = slice(first, first + 128)
+                loss = -self.lm.transition(prev, ids[block])
+                fallback = -self.start_log[ids[block]].clip(-10, -5) + 1
+                costs = values[:, None] + self.cfg.lm_weight * np.minimum(loss, fallback)
+                scores[block] = costs.min(0)
+                parents[block] = costs.argmin(0)
+        return scores, parents
+
     def recover(self, path):
         p = self.proj
         prev = np.array([-1])
@@ -190,17 +216,7 @@ class WidthSearch:
             use = errors <= errors.min() + self.options.retain
             letters = members[use]
             ids = p.ids[letters]
-            # Keep the matrix bounded for all-white windows with many exact ties.
-            parents = np.full(len(ids), values.argmin(), dtype=int)
-            scores = np.full(len(ids), values.min())
-            if self.lm is not None and self.tags[g] == "C" and self.cfg.lm_weight:
-                for first in range(0, len(ids), 128):
-                    block = slice(first, first + 128)
-                    loss = -self.lm.transition(prev, ids[block])
-                    fallback = -self.start_log[letters[block]].clip(-10, -5) + 1
-                    costs = values[:, None] + self.cfg.lm_weight * np.minimum(loss, fallback)
-                    scores[block] = costs.min(0)
-                    parents[block] = costs.argmin(0)
+            scores, parents = self.predecessors(prev, values, ids, self.tags[g] == "C")
             history.append((letters, parents, pen))
             values = scores + errors[use]
             prev = ids
@@ -221,6 +237,12 @@ def width_paths(proj, options, start, end, count, lm, k):
     engine = WidthSearch(proj, options, lm)
     pool = []
     try:
+        if options.schedule:
+            from .schedule import schedule_paths
+
+            scheduled = schedule_paths(engine, start, end, count, k)
+            if scheduled:
+                return scheduled
         for i, offset in enumerate(proj.cfg.offsets):
             penalty = options.offset_penalty if i else 0
             paths = engine.paths(start + offset, end, count)

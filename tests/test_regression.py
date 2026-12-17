@@ -87,6 +87,67 @@ class Regression(unittest.TestCase):
             self.assertIn("缺失 2", report)
             self.assertEqual(report.count('class="line"'), 2)
 
+    def test_character_change_diagnostics_and_tails(self):
+        truth = {"a": {"1": "abcde", "2": "好", "3": "真"}, "b": {"1": "云"}}
+        old = {"a": {"1": "xbcx", "2": "好尾甲"}, "b": {"1": "天"}}
+        new = {"a": {"1": "aycz", "2": "好尾乙长"}, "b": {"1": "云"}}
+        cfg = {"groups": {"first": {"a": ["1"]}, "other": {"b": ["1"]}}}
+        d = regression.compare_to_baseline(truth, new, old, cfg)
+        a = d["samples"]["a"]
+        self.assertEqual((a["fixed"], a["broken"], a["changed_wrong"]), (1, 1, 1))
+        self.assertEqual((a["unchanged_right"], a["unchanged_wrong"]), (2, 2))
+        self.assertEqual(
+            (a["baseline_tail_chars"], a["current_tail_chars"], a["tail_changed_positions"]),
+            (2, 3, 2),
+        )
+        self.assertEqual((a["baseline_missing_lines"], a["current_missing_lines"]), (1, 1))
+        self.assertEqual(d["overall"]["fixed"], 2)
+        self.assertEqual(d["groups"]["first"]["broken"], 1)
+        self.assertEqual(d["groups"]["other"]["fixed"], 1)
+        self.assertEqual(
+            [x["category"] for x in d["lines"]["a"]["1"]["changes"]],
+            ["fixed", "broken", "changed_wrong"],
+        )
+        report = regression.render_html(truth, new, cfg, old)
+        self.assertIn("改对 2 · 改错 1 · 错换错 1", report)
+        self.assertIn("尾部 基线 2 / 当前 3 / 变化 2", report)
+        self.assertNotIn("<details open", report)
+
+    def test_diagnostics_empty_rows_and_position_not_alignment(self):
+        truth = {"a": {"1": "甲乙丙"}}
+        old = {"a": {"1": "甲乙丙"}}
+        new = {"a": {"1": "乙丙"}}
+        d = regression.compare_to_baseline(truth, new, old)
+        self.assertEqual(d["overall"]["broken"], 3)
+        self.assertEqual(regression.distance("甲乙丙", "乙丙"), 1)
+        self.assertEqual(d["lines"]["a"]["1"]["changes"][-1]["current"], None)
+
+    def test_comparison_in_json_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "truth.json").write_text('{"a":{"1":"甲"}}')
+            (path / "old.json").write_text('{"a":{"1":"乙"}}')
+            (path / "new.json").write_text('{"a":{"1":"甲"}}')
+            run = subprocess.run(
+                [
+                    sys.executable,
+                    spec.origin,
+                    str(path / "truth.json"),
+                    str(path / "new.json"),
+                    "--baseline",
+                    str(path / "old.json"),
+                    "--out",
+                    str(path / "out.json"),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            data = json.loads((path / "out.json").read_text())
+            self.assertEqual(data["overall"]["exact"], 1)
+            self.assertEqual(data["comparison"]["overall"]["fixed"], 1)
+            self.assertIn("改对 1", run.stdout)
+
     def test_cli_reports_and_writes_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)

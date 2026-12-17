@@ -104,12 +104,101 @@ def score(truth, prediction, config=None):
     }
 
 
+def compare_to_baseline(truth, prediction, baseline, config=None):
+    """Count per-position changes, plus overhanging tails, on truth's coordinates."""
+    _validate(truth, "真值")
+    _validate(prediction, "预测")
+    _validate(baseline, "基线")
+    config = config or {}
+    records = {}
+    fields = (
+        "fixed",
+        "broken",
+        "changed_wrong",
+        "unchanged_right",
+        "unchanged_wrong",
+        "baseline_tail_chars",
+        "current_tail_chars",
+        "tail_changed_positions",
+        "baseline_missing_lines",
+        "current_missing_lines",
+    )
+    for sample, lines in truth.items():
+        for ident, expected in lines.items():
+            old = baseline.get(sample, {}).get(ident, "")
+            new = prediction.get(sample, {}).get(ident, "")
+            record = dict.fromkeys(fields, 0)
+            changes = []
+            for i, target in enumerate(expected):
+                before = old[i] if i < len(old) else None
+                after = new[i] if i < len(new) else None
+                if before == after:
+                    key = "unchanged_right" if before == target else "unchanged_wrong"
+                elif after == target:
+                    key = "fixed"
+                elif before == target:
+                    key = "broken"
+                else:
+                    key = "changed_wrong"
+                record[key] += 1
+                if before != after:
+                    changes.append(
+                        {
+                            "position": i + 1,
+                            "category": key,
+                            "reference": target,
+                            "baseline": before,
+                            "current": after,
+                        }
+                    )
+            old_tail, new_tail = old[len(expected) :], new[len(expected) :]
+            record["baseline_tail_chars"] = len(old_tail)
+            record["current_tail_chars"] = len(new_tail)
+            record["tail_changed_positions"] = sum(
+                (old_tail[i] if i < len(old_tail) else None)
+                != (new_tail[i] if i < len(new_tail) else None)
+                for i in range(max(len(old_tail), len(new_tail)))
+            )
+            record["baseline_missing_lines"] = int(ident not in baseline.get(sample, {}))
+            record["current_missing_lines"] = int(ident not in prediction.get(sample, {}))
+            record["changes"] = changes
+            records[(sample, ident)] = record
+
+    def aggregate(keys):
+        keys = list(keys)
+        return {name: sum(records[key][name] for key in keys) for name in fields}
+
+    groups = {}
+    for name, selection in config.get("groups", {}).items():
+        keys = [(sample, ident) for sample, ids in selection.items() for ident in ids]
+        if len(keys) != len(set(keys)) or any(key not in records for key in keys):
+            raise ValueError(f"分组 {name} 包含重复或未知行")
+        groups[name] = aggregate(keys)
+    return {
+        "overall": aggregate(records),
+        "groups": groups,
+        "samples": {s: aggregate(k for k in records if k[0] == s) for s in truth},
+        "lines": {s: {i: records[s, i] for i in lines} for s, lines in truth.items()},
+    }
+
+
+def diagnostic_text(item):
+    return (
+        f"改对 {item['fixed']} · 改错 {item['broken']} · 错换错 {item['changed_wrong']} · "
+        f"尾部 基线 {item['baseline_tail_chars']} / 当前 {item['current_tail_chars']} "
+        f"/ 变化 {item['tail_changed_positions']}"
+    )
+
+
 def render_html(truth, prediction, config=None, baseline=None):
     """Render an offline report. User-provided text is always HTML-escaped."""
     from html import escape
 
     result = score(truth, prediction, config)
     previous = score(truth, baseline, config) if baseline is not None else None
+    diagnostic = (
+        compare_to_baseline(truth, prediction, baseline, config) if baseline is not None else None
+    )
 
     def number(v):
         return "—" if v is None else f"{v:.2%}"
@@ -156,7 +245,12 @@ summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere} .line{margin:6px 
     )
     if previous:
         pieces.append("<br>基线 " + escape(metrics(previous["overall"])))
+        pieces.append("<br>逐位变化 " + escape(diagnostic_text(diagnostic["overall"])))
     pieces.append("</div>")
+    if diagnostic:
+        pieces.append(
+            '<p class="muted">改对、改错和错换错按真值字符位置计算。缺失位置视为错误，原文之后的字符单独列作尾部，不使用编辑距离对齐。</p>'
+        )
     if result["duplicates"]:
         pairs = "、".join("/".join(p) for p in result["duplicates"])
         pieces.append('<p class="warn">重复样本在总体中均计入：' + escape(pairs) + "</p>")
@@ -178,6 +272,12 @@ summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere} .line{margin:6px 
                 pieces.append(
                     '<p class="muted">基线 ' + escape(metrics(previous["groups"][name])) + "</p>"
                 )
+            if diagnostic:
+                pieces.append(
+                    '<p class="muted">逐位变化 '
+                    + escape(diagnostic_text(diagnostic["groups"][name]))
+                    + "</p>"
+                )
             pieces.append('<p class="muted">包含的样本与行</p><ul>')
             for sample, ids in config["groups"][name].items():
                 pieces.append("<li>" + escape(sample) + " · " + escape("、".join(ids)) + "</li>")
@@ -194,6 +294,12 @@ summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere} .line{margin:6px 
         if previous:
             pieces.append(
                 '<p class="muted">基线 ' + escape(metrics(previous["samples"][sample])) + "</p>"
+            )
+        if diagnostic:
+            pieces.append(
+                '<p class="muted">逐位变化 '
+                + escape(diagnostic_text(diagnostic["samples"][sample]))
+                + "</p>"
             )
         for line, expected in lines.items():
             exists = line in prediction.get(sample, {})
@@ -214,6 +320,11 @@ summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere} .line{margin:6px 
                 + status
                 + " · 编辑距离 "
                 + str(distance(expected, actual))
+                + (
+                    " · " + escape(diagnostic_text(diagnostic["lines"][sample][line]))
+                    if diagnostic
+                    else ""
+                )
                 + "</summary>"
             )
             pieces.append("<p>预测　" + compare(expected, actual) + "</p>")
@@ -248,6 +359,8 @@ def main():
     config = read(args.config) if args.config else None
     baseline = read(args.baseline) if args.baseline else None
     data = score(truth, prediction, config)
+    if baseline is not None:
+        data["comparison"] = compare_to_baseline(truth, prediction, baseline, config)
 
     def show(name, d):
         cer = "无" if d["cer"] is None else f"{d['cer']:.2%}"
@@ -256,10 +369,16 @@ def main():
         )
 
     show("总体", data["overall"])
+    if baseline is not None:
+        print("总体逐位变化:", diagnostic_text(data["comparison"]["overall"]))
     for name, info in data["groups"].items():
         show(name, info)
+        if baseline is not None:
+            print("  逐位变化:", diagnostic_text(data["comparison"]["groups"][name]))
     for name, info in data["samples"].items():
         show(name, info)
+        if baseline is not None:
+            print("  逐位变化:", diagnostic_text(data["comparison"]["samples"][name]))
     if data["duplicates"]:
         print("重复样本（总体均计入）:", ", ".join("/".join(p) for p in data["duplicates"]))
     if data["extra_samples"] or data["extra_lines"]:

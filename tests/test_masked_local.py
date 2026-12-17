@@ -74,6 +74,23 @@ class MaskedLocal(unittest.TestCase):
         self.assertEqual(out, "乙")
         self.assertAlmostEqual(changes[0]["combined_gain"], 2)
 
+    def test_notices_keep_fields_and_interpret_between_lines(self):
+        chars = "甲年，：乙"
+        text = "3年甲甲"
+        costs = np.zeros((4, len(chars)))
+        vocab = {ch: i for i, ch in enumerate(chars)}
+        scores = np.zeros_like(costs)
+        scores[1, vocab["乙"]] = 10
+        scores[2, vocab["："]] = 10
+        scores[3, vocab["，"]] = 10
+        out, changes = mod.choose(text, costs, chars, vocab, scores, notices=True)
+        self.assertEqual(out, "3年：甲")
+        self.assertEqual([c["position"] for c in changes], [3])
+        self.assertEqual(
+            mod.notice_context(["开头", "第一行", "第二行"], 1), ("开头。", "。第二行")
+        )
+        self.assertEqual(mod.notice_context(["天" * 40, "末尾"], 1), ("天" * 20, ""))
+
     def test_main_with_mock_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)

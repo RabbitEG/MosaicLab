@@ -4,6 +4,7 @@
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +27,24 @@ def chinese(ch):
     return len(ch) == 1 and "\u4e00" <= ch <= "\u9fff"
 
 
-def choose(text, costs, chars, vocab, logprobs, *, scale=2.5, margin=2.0, visual_limit=16.0):
+PUNCTUATION = "，。？！（）：；【】、"
+FIELDS = re.compile(r"[0-9]+(?:年|月|日)|（周.）|[0-9]+、")
+
+
+def notice_context(lines, index, width=20):
+    """Treat short lines as separate sentences. Longer lines may wrap."""
+    before = "。".join(lines[:index])
+    if index and len(lines[index - 1]) < 32:
+        before += "。"
+    after = "。".join(lines[index + 1 :])
+    if index + 1 < len(lines) and len(lines[index]) < 32:
+        after = "。" + after
+    return before[-width:], after[:width]
+
+
+def choose(
+    text, costs, chars, vocab, logprobs, *, scale=2.5, margin=2.0, visual_limit=16.0, notices=False
+):
     """Evaluate all edits using a frozen original line, return text and audit."""
     if (
         not math.isfinite(scale)
@@ -40,11 +58,25 @@ def choose(text, costs, chars, vocab, logprobs, *, scale=2.5, margin=2.0, visual
     if costs.shape != (len(text), len(chars)) or logprobs.shape[0] != len(text):
         raise ValueError("矩阵与文本尺寸不一致")
     index = {c: i for i, c in enumerate(chars)}
-    eligible = [(j, vocab[c]) for j, c in enumerate(chars) if chinese(c) and c in vocab]
+    punctuation = PUNCTUATION if notices else ""
+    eligible = [
+        (j, vocab[c])
+        for j, c in enumerate(chars)
+        if (chinese(c) or c in punctuation) and c in vocab
+    ]
+    frozen = set()
+    if notices:
+        for field in FIELDS.finditer(text):
+            frozen.update(range(field.start(), field.end()))
     result = list(text)
     changes = []
     for pos, original in enumerate(text):
-        if not chinese(original) or original not in index or original not in vocab:
+        if (
+            pos in frozen
+            or not (chinese(original) or original in punctuation)
+            or original not in index
+            or original not in vocab
+        ):
             continue
         oi = index[original]
         ov = vocab[original]
@@ -57,8 +89,12 @@ def choose(text, costs, chars, vocab, logprobs, *, scale=2.5, margin=2.0, visual
             lm = float(logprobs[pos, token] - logprobs[pos, ov])
             if j == oi or not math.isfinite(val) or val > visual_limit or not math.isfinite(lm):
                 continue
-            gain = lm - (val - original_delta) / scale
-            if lm >= margin and gain >= margin and (best is None or gain > best[0]):
+            if notices and pos == len(text) - 1 and chars[j] in "，、：":
+                continue
+            prior = 0.5 * ((original in punctuation) - (chars[j] in punctuation))
+            gain = lm - (val - original_delta) / scale + prior
+            language_floor = 1.0 if notices else margin
+            if lm >= language_floor and gain >= margin and (best is None or gain > best[0]):
                 best = (gain, j, val, lm)
         if best is not None:
             gain, j, val, lm = best
@@ -142,22 +178,24 @@ def load_model(path, threads):
     return model
 
 
-def masked_scores(model, vocab, text, batch_size=16):
+def masked_scores(model, vocab, text, batch_size=16, before="", after=""):
     import torch
 
-    if len(text) + 2 > model.config.max_position_embeddings:
+    if len(text) + len(before) + len(after) + 2 > model.config.max_position_embeddings:
         raise ValueError("文本超出模型最大上下文长度")
     encoded = (
-        [vocab["[CLS]"]] + [vocab.get(c.lower(), vocab["[UNK]"]) for c in text] + [vocab["[SEP]"]]
+        [vocab["[CLS]"]]
+        + [vocab.get(c.lower(), vocab["[UNK]"]) for c in before + text + after]
+        + [vocab["[SEP]"]]
     )
     blocks = []
     with torch.inference_mode():
         for start in range(0, len(text), batch_size):
             positions = torch.arange(start, min(start + batch_size, len(text)))
             rows = torch.tensor(encoded, dtype=torch.long).expand(len(positions), -1).clone()
-            rows[torch.arange(len(positions)), positions + 1] = vocab["[MASK]"]
+            rows[torch.arange(len(positions)), positions + 1 + len(before)] = vocab["[MASK]"]
             hidden = model.bert(rows).last_hidden_state
-            logits = model.cls(hidden[torch.arange(len(positions)), positions + 1])
+            logits = model.cls(hidden[torch.arange(len(positions)), positions + 1 + len(before)])
             blocks.append(logits.log_softmax(-1).cpu().numpy())
     return np.concatenate(blocks, axis=0) if blocks else np.empty((0, len(vocab)))
 
@@ -173,6 +211,9 @@ def main():
     parser.add_argument("--scale", type=float, default=2.5)
     parser.add_argument("--margin", type=float, default=2.0)
     parser.add_argument("--visual-limit", type=float, default=16.0)
+    parser.add_argument(
+        "--notices", action="store_true", help="通知类点采样使用相邻行、常用标点和三轮复核"
+    )
     args = parser.parse_args()
     if args.threads < 1 or args.batch_size < 1:
         parser.error("threads 和 batch-size 必须为正整数")
@@ -183,24 +224,36 @@ def main():
     model = load_model(args.model, args.threads)
     if model.config.vocab_size != len(vocab):
         raise ValueError("模型词表尺寸与 vocab.txt 不一致")
-    output, audit = {}, []
-    for line in meta["lines"]:
-        ident = line["id"]
-        text = pred[ident]
-        logprobs = masked_scores(model, vocab, text, args.batch_size)
-        new, changes = choose(
-            text,
-            arrays[ident],
-            meta["charset"],
-            vocab,
-            logprobs,
-            scale=args.scale,
-            margin=args.margin,
-            visual_limit=args.visual_limit,
-        )
-        output[ident] = new
-        audit.append({"id": ident, "frozen_text_matches": text == line["text"], "changes": changes})
-        print(f"{ident} 处理完成，替换 {len(changes)} 处", flush=True)
+    audit = [
+        dict(id=row["id"], frozen_text_matches=pred[row["id"]] == row["text"], changes=[])
+        for row in meta["lines"]
+    ]
+    output = pred.copy()
+    rounds = 3 if args.notices else 1
+    for pass_id in range(rounds):
+        previous = output.copy()
+        lines = [previous[item["id"]] for item in audit]
+        for i, item in enumerate(audit):
+            ident = item["id"]
+            text = previous[ident]
+            before, after = notice_context(lines, i) if args.notices else ("", "")
+            logprobs = masked_scores(model, vocab, text, args.batch_size, before, after)
+            new, changes = choose(
+                text,
+                arrays[ident],
+                meta["charset"],
+                vocab,
+                logprobs,
+                scale=args.scale,
+                margin=args.margin,
+                visual_limit=args.visual_limit,
+                notices=args.notices,
+            )
+            output[ident] = new
+            item["changes"].extend(dict(change, iteration=pass_id + 1) for change in changes)
+            print(f"{ident} 第 {pass_id + 1} 轮替换 {len(changes)} 处", flush=True)
+        if output == previous:
+            break
     args.out.mkdir(parents=True)
     (args.out / "prediction.json").write_text(
         json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -209,6 +262,7 @@ def main():
         json.dumps(
             {
                 "scale": args.scale,
+                "notices": args.notices,
                 "margin": args.margin,
                 "visual_limit": args.visual_limit,
                 "lines": audit,

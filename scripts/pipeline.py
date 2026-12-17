@@ -10,7 +10,7 @@ from pathlib import Path
 from mosaiclab import __version__
 from mosaiclab.joint import run_joint
 from mosaiclab.substitute import run_substitute
-from mosaiclab.terms import run_terms
+from mosaiclab.terms import point_terms, run_terms
 from mosaiclab.workflow import digest, export, fresh, measure, model, rank, read_json, write_json
 
 
@@ -23,7 +23,7 @@ def options(argv=None):
     lm.add_argument("--corpus", type=Path)
     lm.add_argument("--legacy-lm", type=Path)
     p.add_argument("--k", type=int)
-    p.add_argument("--wordlist", type=Path, help="仅用于固定字位")
+    p.add_argument("--wordlist", type=Path, help="用于固定字位或左上角取样的 point 行")
     p.add_argument("--causal", type=Path, help="本地整句重排模型目录")
     p.add_argument("--bert", type=Path, help="本地单字校对模型目录")
     p.add_argument("--model-python", type=Path, default=Path(sys.executable))
@@ -34,8 +34,8 @@ def options(argv=None):
     a.fixed = a.fixed or job["mode"] == "samples"
     if a.fixed and (a.bert or a.causal or a.sensitivity):
         p.error("固定字位使用 --wordlist，不能同时指定模型或墨量检查")
-    if not a.fixed and a.wordlist:
-        p.error("词表检索需要固定字位")
+    if not a.fixed and a.wordlist and job["mode"] != "point":
+        p.error("词表检索需要固定字位或 point 模式")
     if not 0 <= a.sensitivity < 1:
         p.error("sensitivity 应在 [0,1) 内")
     if a.latin_penalty and (
@@ -93,9 +93,18 @@ def run_layout(a, root):
     run_substitute(
         a.job, path, table, prediction=latest / "prediction.json", sensitivity=a.sensitivity
     )
+    job = read_json(a.job)
+    schedule = bool((job.get("width_first") or {}).get("schedule"))
+    if schedule:
+        from mosaiclab.date_consistency import check_dates
+
+        check_dates(table, latest / "prediction.json", a.out / "dates")
+        latest = a.out / "dates"
     if a.bert:
         thresholds = []
-        if read_json(a.job)["mode"] == "point":
+        if schedule:
+            thresholds = ["--notices", "--scale", 1, "--margin", 1.5, "--visual-limit", 14]
+        elif job["mode"] == "point":
             thresholds = ["--scale", 1, "--margin", 1.8, "--visual-limit", 14]
         model_step(
             a,
@@ -110,6 +119,9 @@ def run_layout(a, root):
             *thresholds,
         )
         latest = a.out / "masked"
+    if a.wordlist:
+        point_terms(table, latest / "prediction.json", a.wordlist, a.out / "terms")
+        latest = a.out / "terms"
     return latest
 
 
@@ -145,7 +157,7 @@ def main(argv=None):
     write_json(a.out / "prediction.json", result)
     stages = [
         {"name": stage, "sha256": digest(a.out / stage / "prediction.json")}
-        for stage in ("fixed", "terms", "joint", "causal", "masked")
+        for stage in ("fixed", "joint", "causal", "dates", "masked", "terms")
         if (a.out / stage / "prediction.json").is_file()
     ]
     write_json(

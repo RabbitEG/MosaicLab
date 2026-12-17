@@ -34,8 +34,10 @@ python scripts/pipeline.py runs/first/job.json --out runs/reading --sensitivity 
 ## 选择识别方法
 
 - 文字含数字、日期或英文时，优先试 [联合排版与文字搜索](docs/joint.md)。用 joint 推断字宽，再用 substitute 查每个位置的替代字。需要额外安装 `python -m pip install -e '.[points]'`。
+- 中文通知含日期和时间可用 [日程字段搜索](docs/pipeline.md#通知中的日期和时间)。单点图还可用外部词表，或[逐行检查模型提议](docs/pipeline.md#单独验证模型提议)。
 - 已知字位时，可按下文用 run 保留筛选前的完整误差，配合 rank 重排。已有本地专名词表时还可使用 [terms](docs/points.md)。
-- [整句模型重排](docs/rerank.md) 和 [全样本回测](docs/experiments.md) 分开记录图像与语言带来的变化。粗格单点的整句准确率仍然很低。
+- [整句模型重排](docs/rerank.md) 和 [全样本回测](docs/experiments.md) 分开记录图像与语言带来的变化。用 [逐位回归对比](docs/regression.md) 检查本次改对和改错了哪些字。粗格单点的整句准确率仍然很低。
+- 手机图还可尝试 [逐点灰度混合排序](docs/point_mixture.md)，结果单独保存。
 
 ## 处理自己的截图
 

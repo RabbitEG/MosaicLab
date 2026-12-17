@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mosaiclab.terms import compile_terms, locate, propose, run_terms
+from mosaiclab.terms import compile_terms, locate, point_terms, propose, run_terms
 from mosaiclab.workflow import read_json, write_json
 
 
@@ -48,3 +48,24 @@ class Dictionary(unittest.TestCase):
             run_terms(root, root / "list.txt", root / "out")
             self.assertEqual(read_json(root / "out/prediction.json"), {"a": "xy"})
             self.assertEqual(read_json(root / "out/terms.json")["lines"][0]["original"], "zz")
+
+    def test_point_terms_require_three_hanzi_and_consistent_positions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            table = dict(
+                charset="甲乙丙丁戊己", lines=[dict(id="1", text="丁戊己", array="line_1")]
+            )
+            write_json(root / "substitutions.json", table)
+            costs = np.full((3, 6), 30.0)
+            np.fill_diagonal(costs, 0.0)
+            np.savez(root / "deltas.npz", line_1=costs)
+            pred, words = root / "initial.json", root / "list.txt"
+            write_json(pred, {"1": "丁戊己"})
+            words.write_text("甲乙丙\n甲乙\n", encoding="utf-8")
+            self.assertEqual(point_terms(root, pred, words, root / "triple"), {"1": "甲乙丙"})
+            words.write_text("甲乙\n", encoding="utf-8")
+            self.assertEqual(point_terms(root, pred, words, root / "pair"), {"1": "丁戊己"})
+            write_json(pred, {"1": "丁戊"})
+            with self.assertRaisesRegex(ValueError, "等长"):
+                point_terms(root, pred, words, root / "bad")
+            self.assertFalse((root / "bad").exists())
