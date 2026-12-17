@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 from mosaiclab import __version__
+from mosaiclab.ballot import run_ballot
+from mosaiclab.consensus import run_consensus
 from mosaiclab.joint import run_joint
 from mosaiclab.substitute import run_substitute
 from mosaiclab.terms import point_terms, run_terms
@@ -19,6 +21,16 @@ def options(argv=None):
     p.add_argument("job", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--fixed", action="store_true", help="使用固定字位，samples 模式自动开启")
+    p.add_argument(
+        "--proposal",
+        type=Path,
+        action="append",
+        default=[],
+        help="固定字位模型候选 JSON，可多次指定",
+    )
+    p.add_argument(
+        "--vote", type=Path, action="append", default=[], help="混排独立预测 JSON，至少两份"
+    )
     lm = p.add_mutually_exclusive_group()
     lm.add_argument("--corpus", type=Path)
     lm.add_argument("--legacy-lm", type=Path)
@@ -34,6 +46,10 @@ def options(argv=None):
     a = p.parse_args(argv)
     job = read_json(a.job)
     a.fixed = a.fixed or job["mode"] == "samples"
+    if a.proposal and not a.fixed:
+        p.error("--proposal 仅支持固定字位任务")
+    if a.vote and (a.fixed or len(a.vote) < 2):
+        p.error("--vote 需混排任务和至少两份独立预测")
     if a.context_check and (a.fixed or not a.bert or job["mode"] != "mean"):
         p.error("--context-check 需要 mean 联合排版任务与 --bert")
     if a.refine_notices and (
@@ -189,6 +205,12 @@ def main(argv=None):
     fresh(a.out)
     root = a.out / ("fixed" if a.fixed else "joint")
     latest = run_fixed(a, root) if a.fixed else run_layout(a, root)
+    if a.proposal:
+        run_ballot(root, latest / "prediction.json", a.proposal, a.out / "ballot")
+        latest = a.out / "ballot"
+    if a.vote:
+        run_consensus(a.out / "substitute", latest / "prediction.json", a.vote, a.out / "consensus")
+        latest = a.out / "consensus"
     result = read_json(latest / "prediction.json")
     if a.sensitivity:
         table = read_json(a.out / "substitute/substitutions.json")
@@ -196,7 +218,18 @@ def main(argv=None):
     write_json(a.out / "prediction.json", result)
     stages = [
         {"name": stage, "sha256": digest(a.out / stage / "prediction.json")}
-        for stage in ("fixed", "joint", "causal", "dates", "masked", "context", "refined", "terms")
+        for stage in (
+            "fixed",
+            "joint",
+            "causal",
+            "dates",
+            "masked",
+            "context",
+            "refined",
+            "terms",
+            "ballot",
+            "consensus",
+        )
         if (a.out / stage / "prediction.json").is_file()
     ]
     write_json(

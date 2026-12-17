@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mosaiclab"
-version = "0.5.1"
+version = "0.6.0"
 description = "Local experiments in pixelated text recovery and ambiguity measurement"
 readme = "README.md"
 requires-python = ">=3.11"

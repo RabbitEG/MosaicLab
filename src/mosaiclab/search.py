@@ -94,6 +94,12 @@ class BigramLM:
         obj._denom = float(obj._freq.sum() + len(obj._freq))
         return obj
 
+    def unigram(self) -> np.ndarray:
+        """Return relative character frequencies aligned to this task's alphabet."""
+        indices = self._index[:-1]
+        values = np.where(indices == -2, 1.0, self._freq[indices] + 1.0)
+        return values / values.sum()
+
     def transition(self, left: np.ndarray, right: np.ndarray) -> np.ndarray:
         """Return log scores for candidate-index arrays, with -1 as sentinel."""
         x, y = self._index[left], self._index[right]

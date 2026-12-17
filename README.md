@@ -31,6 +31,17 @@ python scripts/pipeline.py runs/first/job.json --out runs/reading --sensitivity 
 
 最后的文本在 prediction.json。review.json 标记墨量稍变就会换字或有并列第一的位置。固定字位和手机 samples 任务请省略 sensitivity。可选 [整句重排](docs/rerank.md) 和 [逐字校对](docs/masked.md)，模型均在本机运行。
 
+### 把字表交给模型，再检查它的答案
+
+用 [逐位字表与整句复核](docs/clues.md) 导出完整的过线字表、按位置排列的词和给模型阅读的摘要。对于上面的混排任务，可以直接运行以下命令。固定字位任务将 substitute 换成 fixed。
+
+```bash
+python -m mosaiclab.clues runs/reading/substitute --out runs/clues \
+  --prediction runs/reading/prediction.json
+```
+
+有词库时加 `--dictionary private/words.txt`。先看 summary.txt，再到 clues.json 查完整候选。多份模型提案可以按整句或逐字核对。每一步保留原预测和修改依据。
+
 ## 选择识别方法
 
 - 文字含数字、日期或英文时，优先试 [联合排版与文字搜索](docs/joint.md)。用 joint 推断字宽，再用 substitute 查每个位置的替代字。需要额外安装 `python -m pip install -e '.[points]'`。

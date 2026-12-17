@@ -24,6 +24,8 @@ python scripts/check_dist.py dist/*
 | scripts/pipeline.py、scripts/masked_local.py | 组合运行与逐字校对 |
 | emoji.py、substitute.py、terms.py | 彩色字符、单字替换和专名检索 |
 | scripts/regression.py、scripts/rerank_local.py | 分组回测与可选的离线语言模型重排 |
+| clues.py、ballot.py、consensus.py | 完整候选与词组、固定字位整句核对和混排投票 |
+| scripts/point_mixture.py、scripts/point_edges.py | 单点多配置与笔画边缘排序 |
 | evaluate.py | 模型输出校验、原文回测、门槛扫描 |
 
 新增后端时，保留按位置和字符索引的二维误差矩阵。有限误差越小越匹配，缺字或无观测返回正无穷。不读答案。入围门槛和排序权重分开记录。为新实验标明对照条件、样本出处、字体和渲染版本。

@@ -73,6 +73,10 @@ python scripts/pipeline.py runs/first/job.json --out runs/reviewed \
 
 point 模式可在上述命令末尾加 `--wordlist private/words.txt`。模型校字后，程序用原替换矩阵检查所有可编码的多字词和起点。只允许三字及以上的纯汉字词替换等长的汉字片段，每字视觉代价不超过 8，合计得分还需超过所有试探次数的自然对数。每行最多接受一个词。固定字位原有的词表模式仍按其自身误差门槛运行。请只使用预先知道的话题和独立词表。
 
+### 多份独立提案
+
+用 [clues 生成过线字表和词组](clues.md)，保存每位复核者的独立预测，再做图像检查。固定字位运行可重复传入 `--proposal`，每份按行给出有序候选数组。混排可重复传入 `--vote`，至少两份，每份按行给一个字符串。这两个选项互斥，均在原有步骤之后运行。保留原始运行目录时，也可单独执行 ballot 或 consensus。
+
 ### 单独验证模型提议
 
 若另一个模型读了候选表，先让它给出以行号为键、每行一个完整字符串的 JSON 对象。可只交有把握的行。对包含 substitute 目录的运行执行以下命令。
@@ -97,6 +101,7 @@ python -m mosaiclab.review runs/reading private/proposal.json --out runs/assiste
 | context/audit.json | 均值图可选的上下文复核及两项分数变化 |
 | masked/audit.json | 掩码模型建议修改的字位、图像与语言分数变化 |
 | review.json | 开启 sensitivity 后，视觉首选翻转或有并列第一的字位 |
+| ballot/audit.json 或 consensus/audit.json | 独立提案的采纳、拒绝原因和证据哈希 |
 | fixed/report.html | 固定字位报告。可选 terms/ 保留词表结果 |
 
 `--sensitivity 0.05` 对整行墨量依次乘 0.95、1、1.05。每个字位在三个条件下纯视觉最优的字分别记在 gain_winners 中。一个字符串中包含多个字表示并列。位置从 1 开始。复核表可能很多，尤其是单点图。未标出的字仍可能错误，彩色符号的字位使用单色占位符评估。输出可能包含私密文本，保存在 runs/ 下。
