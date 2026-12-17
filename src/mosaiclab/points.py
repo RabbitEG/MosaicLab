@@ -38,6 +38,37 @@ def match_points(
         import freetype as ft
     except ImportError as exc:
         raise ImportError("Point matching requires the optional freetype-py package") from exc
+    hints = sampling.get("hints", ["none"]) if isinstance(sampling, dict) else ["none"]
+    if (
+        not isinstance(hints, list)
+        or not hints
+        or any(h not in ("none", "light", "normal") for h in hints)
+    ):
+        raise ValueError("sampling.hints must list none, light or normal")
+    if len(set(hints)) != len(hints):
+        raise ValueError("duplicate hinting modes")
+    if len(hints) > 1:
+        # This is a permissive union, not a globally consistent rendering.
+        # Each backend must independently pass geometry validation.
+        return np.minimum.reduce(
+            [
+                match_points(
+                    image,
+                    chars=chars,
+                    font=font,
+                    size=size,
+                    count=count,
+                    sampling={**sampling, "hints": [hint]},
+                    font_index=font_index,
+                )
+                for hint in hints
+            ]
+        )
+    flags = ft.FT_LOAD_RENDER
+    if hints[0] == "none":
+        flags |= ft.FT_LOAD_NO_HINTING
+    elif hints[0] == "light":
+        flags |= ft.FT_LOAD_TARGET_LIGHT
     if not isinstance(image, Image.Image):
         raise ValueError("image must be a PIL image")
     if not isinstance(chars, str) or not chars or len(set(chars)) != len(chars):
@@ -96,7 +127,7 @@ def match_points(
         if not face.get_char_index(ord(char)):
             continue
         supported[index] = True
-        face.load_char(char, ft.FT_LOAD_RENDER | ft.FT_LOAD_NO_HINTING)
+        face.load_char(char, flags)
         glyph = face.glyph
         bmp = glyph.bitmap
         if not bmp.rows or not bmp.width:

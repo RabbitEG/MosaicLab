@@ -19,6 +19,9 @@ python scripts/check_dist.py dist/*
 | match.py、points.py | 两套字形测量后端 |
 | search.py | 无语料的像素排序、本地二元语言模型和旧计数适配 |
 | report.py、view.py | 独立 HTML 和单文件回环预览 |
+| renderer.py、joint.py | 小数字形、变宽排版和共享格子搜索 |
+| emoji.py、substitute.py、terms.py | 彩色字符、单字替换和专名检索 |
+| scripts/regression.py、scripts/rerank_local.py | 分组回测与可选的离线语言模型重排 |
 | evaluate.py | 模型输出校验、原文回测、门槛扫描 |
 
 新增后端时，保留按位置和字符索引的二维误差矩阵。有限误差越小越匹配，缺字或无观测返回正无穷。不读答案。入围门槛和排序权重分开记录。为新实验标明对照条件、样本出处、字体和渲染版本。

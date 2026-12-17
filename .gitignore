@@ -41,3 +41,10 @@ dist/
 **/report.html
 !src/mosaiclab/editor.html
 !src/mosaiclab/report.html
+
+# Joint search and benchmark outputs
+**/joint.json
+**/substitutions.json
+**/prediction.json
+**/monochrome.json
+**/rerank.json

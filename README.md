@@ -20,6 +20,12 @@ mosaiclab view runs/demo/eval/comparison.html
 
 演示会自动查找常见中英文字体。找不到时可在 demo 后加 `--font /path/to/font.ttf`，字体集合还可加 `--font-index 0`。演示使用自生成的文字和已知排版，目的是验证安装与流程。重新实验时使用新的空输出目录，避免混入旧结果。
 
+## 选择识别方法
+
+- 文字含数字、日期或英文时，优先试 [联合排版与文字搜索](docs/joint.md)。用 joint 推断字宽，再用 substitute 查每个位置的替代字。需要额外安装 `python -m pip install -e '.[points]'`。
+- 已知字位时，可按下文用 run 保留筛选前的完整误差，配合 rank 重排。已有本地专名词表时还可使用 [terms](docs/points.md)。
+- [整句模型重排](docs/rerank.md) 和 [全样本回测](docs/experiments.md) 分开记录图像与语言带来的变化。粗格单点的整句准确率仍然很低。
+
 ## 处理自己的截图
 
 ### 1. 确定格点和文字行

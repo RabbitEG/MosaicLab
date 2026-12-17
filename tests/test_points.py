@@ -61,6 +61,18 @@ class PointTests(unittest.TestCase):
         np.testing.assert_array_equal(actual[:, :2], [[0, 127], [127, 0]])
         self.assertTrue(np.isinf(actual[:, 2]).all())
 
+    def test_hint_union(self):
+        self.fake_ft.FT_LOAD_TARGET_LIGHT = 16
+        with patch.object(
+            FakeFace, "load_char", autospec=True, side_effect=FakeFace.load_char
+        ) as draw:
+            actual = self.run_match(dict(self.geometry, hints=["none", "light", "normal"]))
+        self.assertEqual({call.args[2] for call in draw.call_args_list}, {6, 20, 4})
+        np.testing.assert_array_equal(actual[:, :2], [[0, 127], [127, 0]])
+        for value in [[], ["none", "none"], ["bad"], "light"]:
+            with self.assertRaises(ValueError):
+                self.run_match(dict(self.geometry, hints=value))
+
     def test_reject_shared_points(self):
         geometry = dict(self.geometry, advance=1, points=[[11, 8, 2, 2]])
         with self.assertRaisesRegex(ValueError, "multiple character positions"):

@@ -88,6 +88,23 @@ def build_parser():
             p.add_argument("--auto-grid", action="store_true", help="以文字框联合重估整数网格")
         ranking_flags(p)
         output_flag(p)
+    joint = sub.add_parser("joint", help="对变宽文字联合搜索字形、位置和跨字网格")
+    joint.add_argument("job", type=Path)
+    joint.add_argument("--k", type=int, default=3)
+    group = joint.add_mutually_exclusive_group()
+    group.add_argument("--corpus", type=Path)
+    group.add_argument("--legacy-lm", type=Path)
+    output_flag(joint)
+    subtable = sub.add_parser("substitute", help="固定最佳排版，逐字复核邻字与等宽替换")
+    subtable.add_argument("job", type=Path)
+    subtable.add_argument("joint", type=Path)
+    subtable.add_argument("--limit", type=float, default=10.0)
+    subtable.add_argument("--tolerance", type=float, default=0.5)
+    output_flag(subtable)
+    terms = sub.add_parser("terms", help="在固定字位的候选里检索本地领域词表")
+    terms.add_argument("run", type=Path)
+    terms.add_argument("wordlist", type=Path)
+    output_flag(terms)
     check = sub.add_parser("check", help="检查模型提交的句子是否逐字入围")
     check.add_argument("run", type=Path)
     check.add_argument("proposals", type=Path, help="模型给出的 JSONL")
@@ -169,6 +186,22 @@ def dispatch(args):
         return demo(args.out, args.font, args.font_index)
     if args.command == "prepare":
         return prepare(args)
+    if args.command == "substitute":
+        from .substitute import run_substitute
+
+        run_substitute(args.job, args.joint, args.out, args.limit, args.tolerance)
+        print(args.out / "substitutions.json")
+        return
+    if args.command == "terms":
+        from .terms import run_terms
+
+        show(run_terms(args.run, args.wordlist, args.out))
+        return
+    if args.command == "joint":
+        from .joint import run_joint
+
+        show(run_joint(args.job, args.out, k=args.k, corpus=args.corpus, legacy=args.legacy_lm))
+        return
     if args.command == "grid":
         job = read_json(args.job)
         with Image.open(resolve(args.job.parent, job["image"])) as im:
