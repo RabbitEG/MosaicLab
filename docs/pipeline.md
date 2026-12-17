@@ -49,6 +49,8 @@ python scripts/pipeline.py runs/first/job.json --out runs/reviewed \
 - half_end 默认 false。启用后只允许部分句末标点采用半角裁边假设。多起点搜索时，其他起点比首个起点额外付出 offset_penalty，默认 1.5。column_cap 默认 13，限制第一轮单列异常点的影响。retain 默认 14，限制第二轮相对于最佳视觉代价的增量。
 - 此模式的 progress 是每像素前进奖励，slack 和 width_sigma 的单位为字号倍数。建议将 progress 设为约 0.19 起试。这里使用独立的类别先验，常规联合搜索的 category_weight、run_bonus 和 border 不参与第一遍字宽估计。若从边缘取到了气泡颜色，先重新检查行框。校准错误、极少的取样点和剪枝都可能导致原文丢失。
 
+英文混排还可设置 `"latin_tail": 3.1`。它只改变连续第三个及以后英文字母的代价，默认 4.1。降低该值可使较长的英文缩写更容易入选。代价过低会把数字或中文错切成英文字母。启用不同的代价还会改变搜索中保留的状态，即使最终只出现短词，候选顺序也可能变化。
+
 ### 通知中的日期和时间
 
 当同一张 point 图片含中文通知、日期、钟点或编号列表，可将上例的 `width_first` 换为下面的对象。这个分支默认关闭。英文和中文混排的聊天保留上面的普通搜索。
@@ -60,6 +62,8 @@ python scripts/pipeline.py runs/first/job.json --out runs/reviewed \
 1. 按年、月、日、星期、时刻、编号等整段尝试。每种字段再按逐字宽度分组，字宽不同的数值不会共用投影位置。年枚举 1990 到 2049，时刻覆盖全天分钟，整刻钟先验较高。这些都是搜索偏好，通用数字仍可能拼出其他结果。若最佳排版没有时间标志或行首编号，该行回退至普通字宽搜索。
 2. 用同图重复日期、区间先后顺序与星期关系检查结果。只在原来的数字或星期位置中选择视觉代价符合门槛的替换，不插入或删除字符。假如同图包含互不相关的年份，最好分开运行。无论是否启用 BERT，均输出日期复核记录。
 3. 传入 `--bert` 时以日期复核结果为起点，使用[通知校字模式](masked.md)，最多三轮。该设置作用于整张任务，包含没有日期的行。
+
+如果通知中有重复的长短语，另加 `--refine-notices` 可结合逐位候选和同图的重复信息进一步校字。它需要 `--bert` 和 schedule。使用方法与注意事项见[重复短语](notice.md)。
 
 字段投影使用 `field_sigma` 0.095、每点代价上限 `field_cap` 7 和字段先验系数 `field_prior` 1.2。它们属于 width_first 对象，仅影响字段搜索。校验成功仍可能得到错误的日期。应检查原始候选和逐步变化，不能凭一致性确认具体时间。
 
@@ -87,6 +91,7 @@ python -m mosaiclab.review runs/reading private/proposal.json --out runs/assiste
 | substitute/substitutions.json | 固定重排后选中的布局，逐字列出门槛内候选。deltas.npz 保留筛选前矩阵 |
 | dates/audit.json | 日期分支选定的参考年、支持次数与各位置调整 |
 | terms/terms.json | 词表匹配和替换记录 |
+| refined/audit.json | 可选通知复核的八轮预测、重复片段和最终替换 |
 | masked/audit.json | 掩码模型建议修改的字位、图像与语言分数变化 |
 | review.json | 开启 sensitivity 后，视觉首选翻转或有并列第一的字位 |
 | fixed/report.html | 固定字位报告。可选 terms/ 保留词表结果 |

@@ -44,6 +44,29 @@ class Pipeline(unittest.TestCase):
                 with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                     pipeline.options(self.args + bad_args)
 
+    def test_refinement_follows_masked_and_checks_dependencies(self):
+        flag = ["--refine-notices"]
+        bert = ["--bert", str(self.base)]
+        write_json(self.job, {"mode": "point"})
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            pipeline.options(self.args + flag + bert)
+        write_json(self.job, {"mode": "point", "width_first": {"latin": False, "schedule": True}})
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            pipeline.options(self.args + flag)
+        a = pipeline.options(self.args + flag + bert)
+        with (
+            patch.object(pipeline, "run_joint"),
+            patch.object(pipeline, "run_substitute"),
+            patch.object(pipeline, "model_step") as step,
+            patch("mosaiclab.date_consistency.check_dates"),
+        ):
+            latest = pipeline.run_layout(a, self.out / "joint")
+        self.assertEqual(latest, self.out / "refined")
+        self.assertEqual(
+            [call.args[1] for call in step.call_args_list], ["masked_local.py", "notice_local.py"]
+        )
+        self.assertIn(self.out / "masked/prediction.json", step.call_args_list[-1].args)
+
     def test_stages_and_provenance(self):
         write_json(self.job, {"mode": "point"})
         a = self.args + [

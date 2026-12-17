@@ -22,12 +22,15 @@ class WidthOptions:
     offset_penalty: float = 1.5
     column_cap: float = 13.0
     retain: float = 14.0
+    latin_tail: float = 4.1
     schedule: bool = False
     field_sigma: float = 0.095
     field_cap: float = 7.0
     field_prior: float = 1.2
 
     def __post_init__(self):
+        if not 0 <= self.latin_tail <= 100:
+            raise ValueError("latin_tail 应在 [0, 100] 内")
         if type(self.schedule) is not bool or (self.schedule and self.latin):
             raise ValueError("schedule 只支持不混排英文字母的行，请关闭 latin")
         if not (
@@ -65,7 +68,7 @@ def group_keys(proj, latin):
     return groups
 
 
-def transition_cost(previous, current):
+def transition_cost(previous, current, latin_tail=4.1):
     """Weak priors for Chinese prose with optional numeric fields and abbreviations."""
     digit = previous == "D"
     if previous == "S":
@@ -73,6 +76,8 @@ def transition_cost(previous, current):
     if current == "C":
         return 0.78 if digit else 0.17
     if current == "L":
+        if previous == "LL":
+            return latin_tail
         return 4.1 if previous == "L" else 7.9
     if current == "D":
         return 0.73 if digit else 2.8
@@ -102,8 +107,8 @@ class WidthSearch:
         self.widths = np.array([w for _, w in groups])
         self.tags = [t for t, _ in groups]
         self.penalties = {
-            prev: np.array([transition_cost(prev, t) for t in self.tags])
-            for prev in ("C", "D", "L", "S")
+            prev: np.array([transition_cost(prev, t, options.latin_tail) for t in self.tags])
+            for prev in ("C", "D", "L", "LL", "S")
         }
         self.start_log = np.zeros(len(proj.text))
         if lm is not None:
@@ -161,6 +166,10 @@ class WidthSearch:
                 for g in np.flatnonzero(use):
                     tag = self.tags[g]
                     state = "S" if tag in "-–:" else "D" if tag == "G" else tag
+                    # Distinguish a run from a single letter only when its
+                    # continuation cost differs, preserving legacy pruning.
+                    if tag == "L" and prev in ("L", "LL") and self.options.latin_tail != 4.1:
+                        state = "LL"
                     if not left and state == "S":
                         continue
                     value = float(score[g])

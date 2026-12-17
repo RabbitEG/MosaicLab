@@ -105,6 +105,18 @@ class WidthFirst(unittest.TestCase):
                 self.assertTrue(all("丙" not in r["text"] for r in result))
                 self.assertIn(text, [r["text"] for r in result])
 
+    def test_letter_tail_preserves_short_runs_and_other_classes(self):
+        for prev, cur in (("D", "D"), ("C", "L"), ("L", "L"), ("LL", "C"), ("S", "L")):
+            self.assertEqual(transition_cost(prev, cur, 2.6), transition_cost(prev, cur))
+        self.assertEqual(transition_cost("LL", "L", 2.6), 2.6)
+        self.assertEqual(transition_cost("LL", "L"), 4.1)
+        with self.assertRaises(ValueError):
+            WidthOptions(latin_tail=float("nan"))
+        before = self.decode("甲AA")
+        after = self.decode("甲AA", options={"latin_tail": 2.6})
+        self.assertEqual(before[0], after[0])
+        self.assertTrue(self.decode("甲AAA", options={"latin_tail": 2.6}))
+
     def test_offsets_and_optional_bigram(self):
         lm = BigramLM(self.bank.chars, ["甲乙"] * 30)
         layout = replace(self.layout, offsets=(0, 1), lm_weight=0.5)

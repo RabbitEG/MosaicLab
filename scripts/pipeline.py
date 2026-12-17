@@ -26,12 +26,21 @@ def options(argv=None):
     p.add_argument("--wordlist", type=Path, help="用于固定字位或左上角取样的 point 行")
     p.add_argument("--causal", type=Path, help="本地整句重排模型目录")
     p.add_argument("--bert", type=Path, help="本地单字校对模型目录")
+    p.add_argument("--refine-notices", action="store_true", help="进一步复核通知中的重复短语")
     p.add_argument("--model-python", type=Path, default=Path(sys.executable))
     p.add_argument("--latin-penalty", type=float, default=0.0)
     p.add_argument("--sensitivity", type=float, default=0.0)
     a = p.parse_args(argv)
     job = read_json(a.job)
     a.fixed = a.fixed or job["mode"] == "samples"
+    if a.refine_notices and (
+        a.fixed
+        or not a.bert
+        or job["mode"] != "point"
+        or not isinstance(job.get("width_first"), dict)
+        or not job["width_first"].get("schedule")
+    ):
+        p.error("--refine-notices 需要 point 日程任务与 --bert")
     if a.fixed and (a.bert or a.causal or a.sensitivity):
         p.error("固定字位使用 --wordlist，不能同时指定模型或墨量检查")
     if not a.fixed and a.wordlist and job["mode"] != "point":
@@ -119,6 +128,19 @@ def run_layout(a, root):
             *thresholds,
         )
         latest = a.out / "masked"
+    if a.refine_notices:
+        model_step(
+            a,
+            "notice_local.py",
+            table,
+            "--model",
+            a.bert,
+            "--prediction",
+            latest / "prediction.json",
+            "--out",
+            a.out / "refined",
+        )
+        latest = a.out / "refined"
     if a.wordlist:
         point_terms(table, latest / "prediction.json", a.wordlist, a.out / "terms")
         latest = a.out / "terms"
@@ -157,7 +179,7 @@ def main(argv=None):
     write_json(a.out / "prediction.json", result)
     stages = [
         {"name": stage, "sha256": digest(a.out / stage / "prediction.json")}
-        for stage in ("fixed", "joint", "causal", "dates", "masked", "terms")
+        for stage in ("fixed", "joint", "causal", "dates", "masked", "refined", "terms")
         if (a.out / stage / "prediction.json").is_file()
     ]
     write_json(
