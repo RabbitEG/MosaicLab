@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mosaiclab"
+version = "0.1.0"
+description = "Local experiments in pixelated text recovery and ambiguity measurement"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26", "Pillow>=10.1"]
+
+[project.optional-dependencies]
+points = ["freetype-py>=2.4"]
+
+[project.scripts]
+mosaiclab = "mosaiclab.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mosaiclab = ["*.html"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>马赛克逐字候选</title>
+<style>
+:root{color-scheme:light;--ink:#16373a;--muted:#56706d;--line:#d9e4dc;--green:#007451;--bg:#f5f7f1}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1080px;margin:auto;padding:32px 4vw 68px}h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,40px);line-height:1.2;letter-spacing:-.03em;margin:10px 0}h2{font-size:19px;margin:24px 0 10px}small,.muted{color:var(--muted)}small{font-size:13px}.eyebrow{color:var(--green);font-size:12px;letter-spacing:.14em;font-weight:700}.panel{border:1px solid var(--line);border-radius:12px;background:white;padding:16px 20px;margin-top:14px}.row{display:flex;flex-wrap:wrap;gap:9px;align-items:center}.spread{justify-content:space-between}button,select,input{font:inherit;color:inherit;background:white;border:1px solid #bed0c6;border-radius:7px;padding:8px 11px;max-width:100%}button,select,summary{cursor:pointer}button:hover,select:hover{border-color:var(--green)}:focus-visible{outline:3px solid #e6a562;outline-offset:2px}button.active{background:var(--ink);color:white;border-color:var(--ink)}.metadata{margin-top:10px}.facts{display:flex;flex-wrap:wrap;gap:10px 22px;padding-top:12px;margin-top:12px;border-top:1px solid #e7eee8}.facts b{font-size:18px}.slot{min-width:75px;padding:9px 12px;line-height:1.4;flex:1}.slot small{color:inherit;font-size:12px}.slot b{display:block;font-size:21px}.slot.yes{background:#e5f5e9;color:#006343}.slot.no{background:#fff0e4;color:#934400}.slot.active{background:var(--ink);color:white}#slots{align-items:stretch}#candidates{max-height:255px;overflow:auto;overflow-wrap:anywhere;line-height:2;font-size:17px;padding:9px;background:#f5f8f5;border-radius:7px;margin-top:8px}#candidates button{border:0;padding:0 3px;min-width:1.7em;line-height:1.8;background:transparent}#candidates button:hover{background:#d7efdf}#candidates button.hit{background:#ffeda7;color:#253132;font-weight:bold}#preview-wrap{background:#202626;border-radius:8px;text-align:center;overflow:auto;margin-top:14px}#preview{display:block;max-width:100%;height:auto;margin:auto;image-rendering:pixelated}#check-input{flex:1;min-width:150px}#feedback{margin-top:7px;overflow-wrap:anywhere}.good{color:#006c4b}.bad{color:#9b420c}.search-results{margin:12px 0 16px}.score{font-variant-numeric:tabular-nums}details{margin-top:22px;border-top:1px solid var(--line);padding-top:14px}details p{margin-top:9px}#combination{overflow-wrap:anywhere;font-weight:650}label{font-size:14px}[hidden]{display:none!important}@media(max-width:600px){main{padding:20px 12px 48px}.panel{padding:12px}.slot{min-width:58px;padding:6px}.slot b{font-size:18px}.row{gap:6px}}
+</style>
+</head>
+<body>
+<main>
+<div class="eyebrow">MOSAIC LAB &nbsp; / &nbsp; CANDIDATE REPORT</div>
+<h1>逐字候选与整句搜索</h1>
+<p class="muted">逐个查看保留的字符，检查整句能否由这些字符组成。误差表示当前模型下的匹配差距。</p>
+<section class="panel">
+<div class="row spread"><label>消息 <select id="line" aria-label="消息"></select></label><label id="truth-control" hidden><input id="reveal" type="checkbox"> 显示原文对照</label></div>
+<p class="metadata muted" id="metadata"></p>
+<div id="preview-wrap" hidden><img id="preview" alt="待分析的文字区域"></div>
+<div class="facts"><span>候选字符集 <b id="alphabet">0</b></span><span>当前误差上限 <b id="limit">—</b></span><span>字位 <b id="slot-count">0</b></span></div>
+<p id="truth-note" class="metadata" hidden></p>
+</section>
+<div class="row spread"><h2>每个字位的候选</h2><small id="legend"></small></div>
+<div id="slots" class="row"></div>
+<section class="panel"><div class="row spread"><b id="where">暂无字位</b><button id="locate" hidden>定位原字</button></div>
+<small>滚动查看全部候选，点击字符可以查看其误差。</small><div id="candidates"></div><small id="inspection" aria-live="polite"></small></section>
+<h2>整句搜索</h2><p id="combination"></p>
+<section class="panel"><p class="muted">以下结果由生成报告时的搜索评分排序。点击句子检查字位。</p><div id="top" class="row search-results"></div>
+<form id="check-form" class="row"><input id="check-input" type="text" placeholder="输入猜测，检查每个字是否入围" autocomplete="off"><button type="submit">验证整句</button></form><p id="feedback" aria-live="polite"></p></section>
+<details><summary>如何理解候选和误差</summary><p>每个字位保留生成报告时满足误差上限的所有字符。误差越小代表当前模型下越接近截图。字体、位置、取样方式和相邻字会影响结果。</p><p>整句验证只检查字位是否入围，无法确认原文。组合数按各字位独立计算，在字形互相影响时只是估计。原字被排除后，后续排序无法找回该句。</p><p>页面在本地运行。若报告包含原文，隐藏对照只影响显示，文件中仍保留原文。</p></details>
+</main>
+<script>
+/*__REPORT_DATA__*/
+const $ = id => document.getElementById(id);
+const data = payload.results;
+const answers = payload.truth;
+let lineIndex = 0;
+let position = 0;
+const line = () => data.lines[lineIndex];
+const selectedTruth = () => answers && Object.prototype.hasOwnProperty.call(answers, line().id) ? Array.from(answers[line().id]) : null;
+function addButton(parent, label, callback, className = '') {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.className = className;
+  button.addEventListener('click', callback);
+  parent.append(button);
+  return button;
+}
+function errorMessage(text) { $('feedback').className = 'bad'; $('feedback').textContent = text; }
+function check() {
+  const entry = Array.from($('check-input').value);
+  $('feedback').textContent = '';
+  $('feedback').className = '';
+  if (!entry.length) return;
+  if (!line()) { errorMessage('当前没有可检查的消息。'); return; }
+  if (entry.length !== line().slots.length) { errorMessage('需要输入 ' + line().slots.length + ' 个字符。'); return; }
+  const absent = [];
+  entry.forEach((char, index) => { if (!Array.from(line().slots[index].chars).includes(char)) absent.push('第 ' + (index + 1) + ' 位「' + char + '」'); });
+  if (absent.length) errorMessage('以下字符没有入围：' + absent.join('、'));
+  else { $('feedback').className = 'good'; $('feedback').textContent = '每个字符都已入围。其他句子也可能满足当前条件。'; }
+}
+function render() {
+  const item = line();
+  $('slots').replaceChildren();
+  $('candidates').replaceChildren();
+  $('top').replaceChildren();
+  $('inspection').textContent = '';
+  $('preview-wrap').hidden = true;
+  $('truth-note').hidden = true;
+  $('truth-control').hidden = !answers || !item || !Object.prototype.hasOwnProperty.call(answers, item.id);
+  if (!item) {
+    $('metadata').textContent = '没有消息结果。';
+    $('where').textContent = '暂无字位';
+    $('combination').textContent = '暂无组合';
+    $('limit').textContent = '—';
+    $('slot-count').textContent = '0';
+    $('locate').hidden = true;
+    $('top').textContent = '暂无搜索结果。';
+    $('legend').textContent = '';
+    check();
+    return;
+  }
+  position = Math.min(position, Math.max(0, item.slots.length - 1));
+  $('metadata').textContent = data.name + ' · 网格 ' + data.grid.step + ' px · 原点 ' + data.grid.origin.join(', ') + ' · ' + ({mean:'区域均值', point:'单点取样', samples:'给定取样点'}[data.mode]);
+  $('limit').textContent = item.limit;
+  $('slot-count').textContent = item.slots.length;
+  if (item.preview) { $('preview').src = item.preview; $('preview-wrap').hidden = false; }
+  const reference = selectedTruth();
+  const reveal = !!reference && $('reveal').checked;
+  $('legend').textContent = reveal ? '绿色为原字入围，橙色为原字未入围。' : '按钮中的数字表示该位置的候选数量。';
+  if (reveal) { $('truth-note').textContent = '原文 ' + answers[item.id]; $('truth-note').hidden = false; }
+  item.slots.forEach((slot, index) => {
+    const known = reveal && index < reference.length;
+    const correct = known && Array.from(slot.chars).includes(reference[index]);
+    const btn = addButton($('slots'), '', () => { position = index; render(); }, 'slot' + (known ? correct ? ' yes' : ' no' : '') + (index === position ? ' active' : ''));
+    const label = document.createElement('small'); label.textContent = '第 ' + (index + 1) + ' 位';
+    const title = document.createElement('b'); title.textContent = known ? reference[index] : '？';
+    btn.append(label, title, document.createTextNode(Array.from(slot.chars).length + ' 字'));
+    btn.setAttribute('aria-pressed', String(index === position));
+  });
+  const lengths = item.slots.map(slot => Array.from(slot.chars).length);
+  const combinations = lengths.length ? lengths.reduce((a, b) => a * BigInt(b), 1n) : 0n;
+  $('combination').textContent = (lengths.length ? lengths.join(' × ') + ' = ' : '') + combinations.toLocaleString('en-US') + ' 种组合';
+  const slot = item.slots[position];
+  if (slot) {
+    const chars = Array.from(slot.chars);
+    $('where').textContent = '第 ' + (position + 1) + ' 位 · ' + chars.length + ' 个候选';
+    const fragment = document.createDocumentFragment();
+    chars.forEach((char, index) => {
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = char;
+      button.title = char + ' · 误差 ' + slot.errors[index];
+      if (reveal && reference[position] === char) button.className = 'hit';
+      button.addEventListener('click', () => { $('inspection').textContent = button.title; });
+      fragment.append(button);
+    });
+    $('candidates').append(fragment);
+    if (!chars.length) $('candidates').textContent = '这个位置没有满足条件的字符。';
+    $('locate').hidden = !reveal || !chars.includes(reference[position]);
+  } else { $('where').textContent = '暂无字位'; $('candidates').textContent = '当前消息没有字位。'; $('locate').hidden = true; }
+  (item.top || []).forEach((entry, index) => {
+    const button = addButton($('top'), (index + 1) + '  ' + entry.text, () => { $('check-input').value = entry.text; check(); });
+    button.title = '搜索评分 ' + entry.score;
+  });
+  if (!(item.top || []).length) $('top').textContent = '暂无搜索结果。';
+  check();
+}
+$('alphabet').textContent = data.charset_size;
+for (const [index, item] of data.lines.entries()) $('line').append(new Option(item.id, String(index)));
+$('line').addEventListener('change', e => { lineIndex = Number(e.target.value); position = 0; $('check-input').value = ''; render(); });
+$('reveal').addEventListener('change', render);
+$('locate').addEventListener('click', () => $('candidates').querySelector('.hit')?.scrollIntoView({block:'nearest'}));
+$('check-form').addEventListener('submit', e => { e.preventDefault(); check(); });
+$('check-input').addEventListener('input', check);
+render();
+</script>
+</body>
+</html>

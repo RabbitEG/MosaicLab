@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>马赛克文字框与网格</title>
+<style>
+:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color:#183436;background:#f3f6f2}*{box-sizing:border-box}body{margin:0}main{max-width:1360px;margin:auto;padding:25px clamp(14px,3vw,36px) 64px}h1{font-size:clamp(24px,3vw,34px);margin:4px 0 6px}p{margin:7px 0;color:#526a69}h2{font-size:18px;margin:4px 0 10px}.label{font-size:12px;color:#16725b;letter-spacing:.15em;font-weight:bold}section{background:white;border:1px solid #d8e2dc;border-radius:12px;padding:16px;margin:14px 0}.actions,.row{display:flex;flex-wrap:wrap;align-items:end;gap:9px}.actions{margin:12px 0}.row label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:#445d5a}.row input,.row select{width:90px}input,select,textarea,button{font:inherit;color:inherit;border:1px solid #bdceca;border-radius:7px;background:white;padding:7px}input[type=checkbox]{width:auto;margin:0 5px 0 0}button{cursor:pointer}button:hover{border-color:#11785c}button.primary{background:#125844;color:white;border-color:#125844}button:disabled{opacity:.42;cursor:default}#board{max-height:72vh;overflow:auto;background:#1f2828;border:1px solid #becdc5;border-radius:9px;position:relative;line-height:0}canvas{display:block;max-width:none;cursor:crosshair;touch-action:none}#fields{display:flex;flex-wrap:wrap;gap:9px;align-items:end}#fields label{display:flex;flex-direction:column;font-size:13px;color:#445d5a}#fields input{width:85px}#fields input.id{width:100px}.checks{display:flex;gap:15px;align-items:center;flex-wrap:wrap;font-size:14px}.checks label{cursor:pointer}#notice{min-height:24px;color:#007354;font-size:14px}#lines{min-width:210px}textarea{width:100%;min-height:210px;resize:vertical;font:13px/1.5 ui-monospace,monospace;white-space:pre}details{margin:12px 0}summary{cursor:pointer;font-weight:600;color:#31544a}small{color:#546d6b}.hint{font-size:13px}.warn{color:#9a4d12}kbd{background:#e9f0ec;padding:2px 5px;border-radius:4px}@media(max-width:650px){section{padding:12px}.row input,.row select,#fields input{width:76px}#board{max-height:58vh}}
+</style></head><body><main>
+<div class="label">MOSAICLAB / 图片标注</div><h1>框选文字与调整网格</h1><p>在图片上拖动，框住一行文字。坐标按原图像素保存，右边界和下边界不包含在文字框中。</p>
+<section><h2>识别参数</h2><div class="row"><label>字号（像素）<input type="number" min="1" id="size"></label><label>格长（像素）<input type="number" min="1" id="step"></label><label>网格 X 起点<input type="number" id="ox"></label><label>网格 Y 起点<input type="number" id="oy"></label><label>采样方式<select id="mode"><option value="mean">区域均值</option><option value="point">左上角单点</option></select></label><label>默认背景绿值<input type="number" min="0" max="255" id="bg"></label><label>默认文字绿值<input type="number" min="0" max="255" id="fg"></label><label>显示比例<select id="zoom"><option value=".5">50%</option><option value="1" selected>100%</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select></label></div>
+<p class="hint">采样方式需要结合原始打码方式判断。格点是整张原图的坐标，修改后请检查图片中的青色网格。</p></section>
+<section><div class="checks"><label><input id="gridshow" type="checkbox" checked>显示网格</label><label><input id="slotshow" type="checkbox" checked>显示预估字位</label><label><input id="boxes" type="checkbox" checked>显示全部文字框</label><small>点击已有框可选中。图片较大时可滚动。</small></div><div class="actions"><label>选择文字框 <select id="lines"></select></label><button id="remove">删除选中框</button><button id="fit">按框宽估算字数</button><button id="clear">取消选中</button></div><div id="board"><canvas id="image"></canvas></div><div id="notice" role="status"></div></section>
+<section><h2>选中的文字框</h2><div id="fields"><label>编号<input class="id" id="id"></label><label>左<input type="number" id="left"></label><label>上<input type="number" id="top"></label><label>右（不含）<input type="number" id="right"></label><label>下（不含）<input type="number" id="bottom"></label><label>字数<input type="number" min="1" id="count"></label><label>字宽示例（可选）<input id="shape" placeholder="中中0a"></label><label>背景绿值<input type="number" min="0" max="255" placeholder="默认" id="linebg"></label><label>文字绿值<input type="number" min="0" max="255" placeholder="默认" id="linefg"></label></div><p class="hint">英文与数字混排可填字宽示例，如“中中0a”。用一个同类字符代表每个位置。黄线按近似宽度显示，计算时按实际字体测宽。留空颜色会使用上方默认值。点坐标输入框可用键盘微调。</p></section>
+<section><h2>保存配置</h2><p>下载 JSON 后替换工作目录里的配置文件。使用 Remote SSH 时，也可以点击复制 JSON，在 VS Code 中打开原配置，全选粘贴并保存。</p><div class="actions"><button class="primary" id="download">下载 job.json</button><button id="copy">复制 JSON</button><button id="refresh">更新文本</button></div><textarea id="json" aria-label="任务 JSON" spellcheck="false"></textarea><small>页面读取和编辑只在本机浏览器进行，导出的配置不包含图片。生成的本页面含有图片，请妥善保存。</small></section>
+</main><script>
+const job = /*__MOSAIC_JOB__*/;
+const imageData = 'data:image/png;base64,__MOSAIC_IMAGE__';
+const $=id=>document.getElementById(id);
+const canvas=$('image'),ctx=canvas.getContext('2d'),img=new Image();
+let active=-1,drag=null;
+if(!job.grid||typeof job.grid!=='object')job.grid={};
+if(!Array.isArray(job.grid.origin)||job.grid.origin.length!==2)job.grid.origin=[0,0];
+if(!Array.isArray(job.lines))job.lines=[];
+function displayNotice(s){$('notice').textContent=s}
+function int(value,fallback){const n=Number(value);return Number.isFinite(n)?Math.round(n):fallback}
+function numeric(id,fallback){return int($(id).value,fallback)}
+function setGlobal(){
+ $('size').value=job.size??32;$('step').value=job.grid.step??10;$('ox').value=job.grid.origin[0]??0;$('oy').value=job.grid.origin[1]??0;
+ $('mode').value=job.mode==='point'?'point':'mean';$('bg').value=job.bg??255;$('fg').value=job.fg??0;
+}
+function applyGlobal(){
+ const size=numeric('size',32),step=numeric('step',10),bg=numeric('bg',255),fg=numeric('fg',0);
+ if(size<1||step<1||bg<0||bg>255||fg<0||fg>255){displayNotice('字号和格长须大于 0，颜色须介于 0 和 255。');return false}
+ job.size=size;job.grid.step=step;job.grid.origin=[numeric('ox',0),numeric('oy',0)];job.mode=$('mode').value;job.bg=bg;job.fg=fg;
+ if(bg===fg)displayNotice('背景与文字的颜色相同，请检查。');else displayNotice('');return true;
+}
+function updateLines(){
+ $('lines').replaceChildren(new Option('请先选中文字框','-1'),...job.lines.map((l,i)=>new Option((l.id||('第 '+(i+1)+' 行'))+' · '+(l.count??'?')+' 字',String(i))));$('lines').value=String(active);
+ const line=job.lines[active],has=!!line;
+ for(const id of ['id','left','top','right','bottom','count','shape','linebg','linefg'])$(id).disabled=!has;
+ $('remove').disabled=$('fit').disabled=!has;
+ if(!has){for(const id of ['id','left','top','right','bottom','count','shape','linebg','linefg'])$(id).value='';return}
+ $('id').value=line.id??'';['left','top','right','bottom'].forEach((k,i)=>$(k).value=line.box[i]);$('count').value=line.count??'';$('shape').value=line.shape??'';$('linebg').value=line.bg??'';$('linefg').value=line.fg??'';
+}
+function isValid(){
+ if(!applyGlobal())return false;
+ const used=new Set();
+ for(const line of job.lines){
+  if(typeof line.id!=='string'||!line.id.trim()||used.has(line.id)){displayNotice('每个文字框需要唯一、非空的编号。');return false}used.add(line.id);
+  if(!Array.isArray(line.box)||line.box.length!==4){displayNotice('文字框坐标无效。');return false}
+  const [l,t,r,b]=line.box;if(![l,t,r,b].every(Number.isInteger)||l<0||t<0||r>img.width||b>img.height||r<=l||b<=t){displayNotice('文字框须落在图片范围内，右边大于左边，下边大于上边。');return false}
+  if(line.shape&&(Array.from(line.shape).length!==line.count||line.edges)){displayNotice('字宽示例长度须等于字数，且不与 edges 同用。');return false}
+  if(!Number.isInteger(line.count)||line.count<1){displayNotice('字数须为正整数。');return false}
+  for(const key of ['bg','fg'])if(key in line&&(!Number.isInteger(line[key])||line[key]<0||line[key]>255)){displayNotice('文字框颜色须介于 0 和 255。');return false}
+ }
+ return true;
+}
+function setFields(){
+ const l=job.lines[active];if(!l)return;
+ l.id=$('id').value; l.box=['left','top','right','bottom'].map((x,i)=>numeric(x,l.box[i]));l.count=numeric('count',l.count??1);
+ if($('shape').value)l.shape=$('shape').value;else delete l.shape;
+ for(const [key,id] of [['bg','linebg'],['fg','linefg']]){const value=$(id).value.trim();if(value==='')delete l[key];else l[key]=int(value,-1)}
+ const choice=$('lines').options[active+1];if(choice)choice.text=(l.id||'未命名')+' · '+l.count+' 字';
+ draw();serialize(false)
+}
+function serialize(check=true){if(check&&!isValid())return null;const out=JSON.stringify(job,null,2)+'\n';$('json').value=out;return out}
+function draw(){
+ if(!img.complete||!img.naturalWidth)return;
+ const zoom=Number($('zoom').value),w=img.width,h=img.height;canvas.width=Math.round(w*zoom);canvas.height=Math.round(h*zoom);ctx.setTransform(zoom,0,0,zoom,0,0);ctx.drawImage(img,0,0);
+ if($('gridshow').checked){const step=Math.max(1,int(job.grid.step,10)),ox=((int(job.grid.origin[0],0)%step)+step)%step,oy=((int(job.grid.origin[1],0)%step)+step)%step;
+  // Avoid locking the UI for very fine grids or very large images.
+  const stride=Math.max(1,Math.ceil((w+h)/step/2500));ctx.lineWidth=.65/zoom;ctx.strokeStyle='rgba(0,216,202,.6)';ctx.beginPath();for(let x=ox;x<=w;x+=step*stride){ctx.moveTo(x,0);ctx.lineTo(x,h)}for(let y=oy;y<=h;y+=step*stride){ctx.moveTo(0,y);ctx.lineTo(w,y)}ctx.stroke();}
+ job.lines.forEach((line,i)=>{if(!$('boxes').checked&&i!==active)return;if(!line.box||line.box.length!==4)return;const [l,t,r,b]=line.box;ctx.strokeStyle=i===active?'#ffde4d':'#55c889';ctx.lineWidth=2/zoom;ctx.strokeRect(l,t,r-l,b-t);ctx.fillStyle=i===active?'#ffde4d':'#55c889';ctx.font=`${Math.max(11,13/zoom)}px sans-serif`;ctx.fillText(String(line.id??i+1),l+2,Math.max(12/zoom,t-3/zoom));
+ if($('slotshow').checked&&i===active&&line.count>0&&line.count<=1000){ctx.strokeStyle='rgba(255,222,77,.85)';ctx.lineWidth=1/zoom;ctx.beginPath();for(let j=1;j<line.count;j++){let x=l+(r-l)*j/line.count;ctx.moveTo(x,t);ctx.lineTo(x,b)}ctx.stroke()}});
+ if(drag&&drag.moved){ctx.strokeStyle='#ffde4d';ctx.lineWidth=2/zoom;ctx.setLineDash([5/zoom,4/zoom]);ctx.strokeRect(drag.x,drag.y,drag.cx-drag.x,drag.cy-drag.y);ctx.setLineDash([])}
+}
+function pos(e){const a=canvas.getBoundingClientRect(),z=Number($('zoom').value);return {x:Math.max(0,Math.min(img.width,Math.round((e.clientX-a.left)/z))),y:Math.max(0,Math.min(img.height,Math.round((e.clientY-a.top)/z)))}}
+canvas.addEventListener('pointerdown',e=>{if(e.button!==0)return;const p=pos(e);drag={...p,cx:p.x,cy:p.y,moved:false};canvas.setPointerCapture(e.pointerId)});
+canvas.addEventListener('pointermove',e=>{if(!drag)return;const p=pos(e);drag.cx=p.x;drag.cy=p.y;drag.moved=Math.abs(drag.cx-drag.x)>3||Math.abs(drag.cy-drag.y)>3;draw()});
+canvas.addEventListener('pointercancel',()=>{drag=null;draw()});
+canvas.addEventListener('pointerup',e=>{if(!drag)return;const p=pos(e);drag.cx=p.x;drag.cy=p.y;if(drag.moved){const box=[Math.min(drag.x,p.x),Math.min(drag.y,p.y),Math.max(drag.x,p.x),Math.max(drag.y,p.y)];if(box[2]>box[0]&&box[3]>box[1]){let id=String(job.lines.length+1);while(job.lines.some(l=>l.id===id))id=String(Number(id)+1);job.lines.push({id,box,count:Math.max(1,Math.round((box[2]-box[0])/(job.size||32)))});active=job.lines.length-1;displayNotice('已添加文字框，请检查边界和字数。')}}else{active=-1;for(let i=job.lines.length-1;i>=0;i--){const [l,t,r,b]=job.lines[i].box;if(p.x>=l&&p.x<r&&p.y>=t&&p.y<b){active=i;break}}}drag=null;updateLines();draw();serialize(false)});
+$('lines').onchange=()=>{active=Number($('lines').value);updateLines();draw()};
+$('remove').onclick=()=>{if(active>=0)job.lines.splice(active,1);active=-1;updateLines();draw();serialize(false)};
+$('clear').onclick=()=>{active=-1;updateLines();draw()};
+$('fit').onclick=()=>{if(active<0)return;const l=job.lines[active];l.count=Math.max(1,Math.round((l.box[2]-l.box[0])/(job.size||32)));updateLines();draw();serialize(false)};
+for(const id of ['id','left','top','right','bottom','count','shape','linebg','linefg'])$(id).addEventListener('input',setFields);
+for(const id of ['size','step','ox','oy','bg','fg','mode'])$(id).addEventListener('change',()=>{if(applyGlobal()){draw();serialize(false)}});
+for(const id of ['zoom','gridshow','slotshow','boxes'])$(id).addEventListener('change',draw);
+$('refresh').onclick=()=>{if(serialize())displayNotice('JSON 已更新。')};
+$('copy').onclick=async()=>{const value=serialize();if(!value)return;try{await navigator.clipboard.writeText(value);displayNotice('已复制 JSON。')}catch(e){$('json').focus();$('json').select();displayNotice('浏览器限制了自动复制。请按 Ctrl+C 复制已选中的 JSON。')}};
+$('download').onclick=()=>{const value=serialize();if(!value)return;const url=URL.createObjectURL(new Blob([value],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='job.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);displayNotice('已下载 job.json。')};
+img.onload=()=>{setGlobal();updateLines();draw();serialize(false)};img.onerror=()=>displayNotice('图片加载失败。');img.src=imageData;
+</script></body></html>
