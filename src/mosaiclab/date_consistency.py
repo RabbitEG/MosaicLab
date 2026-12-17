@@ -354,6 +354,8 @@ def check_dates(table, prediction, out):
     from .workflow import digest, fresh, read_json, write_json
 
     meta = read_json(table / "substitutions.json")
+    if "deltas_sha256" in meta and meta["deltas_sha256"] != digest(table / "deltas.npz"):
+        raise ValueError("替换表与误差矩阵的哈希不一致")
     texts = read_json(prediction)
     if meta.get("prediction_sha256") and digest(prediction) != meta["prediction_sha256"]:
         raise ValueError("日期复核需要与替换表相同的原始预测")

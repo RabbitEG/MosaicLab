@@ -219,6 +219,8 @@ def measure(path: Path, *, auto_grid=False):
 
 def load_evidence(folder):
     meta = read_json(folder / "evidence.json")
+    if "errors_sha256" in meta and meta["errors_sha256"] != digest(folder / "errors.npz"):
+        raise ValueError("证据与误差矩阵的哈希不一致")
     with np.load(folder / "errors.npz", allow_pickle=False) as archive:
         errors = [archive[str(i)] for i in range(len(meta["lines"]))]
     for row, err in zip(meta["lines"], errors, strict=True):
@@ -282,8 +284,8 @@ def csv_field(s):
 def export(out: Path, meta, errors, results):
     report = render_report(results)
     fresh(out)
-    write_json(out / "evidence.json", meta)
     np.savez_compressed(out / "errors.npz", **{str(i): a for i, a in enumerate(errors)})
+    write_json(out / "evidence.json", {**meta, "errors_sha256": digest(out / "errors.npz")})
     write_json(out / "results.json", results)
     (out / "report.html").write_text(report, encoding="utf-8")
     (out / "slots").mkdir()

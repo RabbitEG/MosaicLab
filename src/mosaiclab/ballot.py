@@ -51,6 +51,8 @@ def run_ballot(folder, prediction, proposals, out):
     results, evidence, base = (read_json(p) for p in (results_path, evidence_path, prediction))
     if not isinstance(results, dict) or not isinstance(evidence, dict):
         raise ValueError("invalid measurement metadata")
+    if "errors_sha256" in evidence and evidence["errors_sha256"] != digest(matrix_path):
+        raise ValueError("evidence and error matrix hashes differ")
     job = results.get("job_sha256")
     if not isinstance(job, str) or not job or job != evidence.get("job_sha256"):
         raise ValueError("results and evidence job hashes differ")

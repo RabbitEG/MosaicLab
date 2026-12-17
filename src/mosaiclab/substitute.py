@@ -189,6 +189,7 @@ def run_substitute(
         dict(
             joint_sha256=digest(joint_file),
             prediction_sha256=digest(prediction) if prediction is not None else None,
+            deltas_sha256=digest(out / "deltas.npz"),
             charset=chars,
             limit=limit,
             width_tolerance=tolerance,

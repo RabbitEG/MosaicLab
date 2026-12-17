@@ -24,6 +24,7 @@ python scripts/check_dist.py dist/*
 | scripts/pipeline.py、scripts/masked_local.py | 组合运行与逐字校对 |
 | emoji.py、substitute.py、terms.py | 彩色字符、单字替换和专名检索 |
 | scripts/regression.py、scripts/rerank_local.py | 分组回测与可选的离线语言模型重排 |
+| scripts/word_review.py | 对照整词提案和掩码模型查错 |
 | clues.py、ballot.py、consensus.py | 完整候选与词组、固定字位整句核对和混排投票 |
 | scripts/point_mixture.py、scripts/point_edges.py | 单点多配置与笔画边缘排序 |
 | evaluate.py | 模型输出校验、原文回测、门槛扫描 |

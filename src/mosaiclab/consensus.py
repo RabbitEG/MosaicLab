@@ -25,6 +25,8 @@ def run_consensus(folder, prediction, proposals, out):
     table, baseline = read_json(table_path), read_json(prediction)
     if not isinstance(table, dict):
         raise ValueError("invalid substitution table")
+    if "deltas_sha256" in table and table["deltas_sha256"] != digest(arrays_path):
+        raise ValueError("substitution table and matrix hashes differ")
     chars, rows, limit = table.get("charset"), table.get("lines"), table.get("limit")
     if not isinstance(chars, str) or len(chars) != len(set(chars)) or not isinstance(rows, list):
         raise ValueError("invalid substitution table")
@@ -80,12 +82,14 @@ def run_consensus(folder, prediction, proposals, out):
     alphabet = {c: i for i, c in enumerate(chars)}
     output, records = {}, []
     with np.load(arrays_path, allow_pickle=False) as arrays:
+        used = set()
         for ident, original in baseline.items():
             row = info[ident]
             if "array" in row:
                 name = row["array"]
-                if not isinstance(name, str) or name not in arrays:
-                    raise ValueError("missing substitution matrix")
+                if not isinstance(name, str) or name not in arrays or name in used:
+                    raise ValueError("duplicate or missing substitution matrix")
+                used.add(name)
                 matrix = np.asarray(arrays[name], dtype=float)
             elif not original:
                 matrix = np.empty((0, len(chars)))

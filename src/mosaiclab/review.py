@@ -28,6 +28,8 @@ def run_review(run: Path, proposals: Path, out: Path, limit=1.0):
     prediction = read_json(prediction_path)
     proposed = read_json(proposals)
     table = read_json(table_path)
+    if "deltas_sha256" in table and table["deltas_sha256"] != digest(matrix_path):
+        raise ValueError("substitution table and matrix hashes differ")
     if not isinstance(prediction, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in prediction.items()
     ):

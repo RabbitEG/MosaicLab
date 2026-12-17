@@ -111,6 +111,8 @@ def point_terms(table: Path, prediction: Path, wordlist: Path, out: Path):
     distractions, but permit changes only for terms of at least three Hanzi.
     """
     meta = read_json(table / "substitutions.json")
+    if "deltas_sha256" in meta and meta["deltas_sha256"] != digest(table / "deltas.npz"):
+        raise ValueError("替换表与误差矩阵的哈希不一致")
     texts = read_json(prediction)
     chars = meta["charset"]
     words = [s.strip() for s in wordlist.read_text(encoding="utf-8-sig").splitlines()]

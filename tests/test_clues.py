@@ -126,6 +126,13 @@ class VocabularyTests(unittest.TestCase):
         )
         result = clues.span_clues([(np.zeros((2, 4)), np.ones((2, 4), bool))], blocks, 2)[0]
         self.assertEqual(result[0]["words"], ["甲乙", "甲丙"])
+        self.assertEqual(result[0]["count"], 3)
+        self.assertTrue(result[0]["truncated"])
+        for cutoff in (1, 3, 8):
+            rows = clues.span_clues([(np.zeros((2, 4)), np.ones((2, 4), bool))], blocks, cutoff)[0]
+            self.assertEqual(rows[0]["count"], 3)
+            self.assertEqual(rows[0]["truncated"], cutoff < 3)
+            self.assertEqual(len(rows[0]["words"]), min(3, cutoff))
 
 
 class ClueIOTests(unittest.TestCase):

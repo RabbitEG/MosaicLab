@@ -134,17 +134,20 @@ def span_clues(lines, blocks, keep):
                 values = weight[ok] - visual[rows, ids[ok]].sum(axis=1)
                 winners = np.argsort(-values, kind="stable")[:keep]
                 key = (pos, n)
-                items = state.get(key, []) + [(words[ok[t]], float(values[t])) for t in winners]
-                state[key] = sorted(items, key=lambda item: -item[1])[:keep]
+                count, items = state.get(key, (0, []))
+                items.extend((words[ok[t]], float(values[t])) for t in winners)
+                state[key] = (count + len(ok), sorted(items, key=lambda item: -item[1])[:keep])
     return [
         [
             dict(
                 position=i + 1,
                 length=n,
+                count=count,
+                truncated=count > len(items),
                 words=[w for w, v in items],
                 scores=[round(v, 5) for w, v in items],
             )
-            for (i, n), items in sorted(state.items())
+            for (i, n), (count, items) in sorted(state.items())
         ]
         for state in best
     ]
@@ -153,6 +156,8 @@ def span_clues(lines, blocks, keep):
 def load_substitutions(run):
     """Read width-conditioned alternatives. Keep failed layouts as empty lines."""
     meta = read_json(run / "substitutions.json")
+    if "deltas_sha256" in meta and meta["deltas_sha256"] != digest(run / "deltas.npz"):
+        raise ValueError("替换表与误差矩阵的哈希不一致")
     matrices = []
     chars = meta["charset"]
     with np.load(run / "deltas.npz", allow_pickle=False) as archive:
@@ -285,7 +290,10 @@ def make_clues(
         for s in line["slots"]:
             summary.append(f"{s['position']}（共 {s['count']} 个） {s['shortlist'] or '∅'}")
         for s in phr:
-            summary.append(f"从第 {s['position']} 位起，{s['length']} 字词 " + " ".join(s["words"]))
+            summary.append(
+                f"从第 {s['position']} 位起，{s['length']} 字词（共 {s['count']} 个） "
+                + " ".join(s["words"])
+            )
         summary.append("")
     fresh(out)
     write_json(

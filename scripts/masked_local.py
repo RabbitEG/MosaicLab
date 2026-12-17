@@ -2,6 +2,7 @@
 """Optional local masked-language-model review of visual substitutions."""
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -161,6 +162,11 @@ def context_changes(text, costs, chars, vocab, logprobs, scale=2.5):
 
 def load_inputs(folder, prediction):
     meta = json.loads((folder / "substitutions.json").read_text(encoding="utf-8"))
+    if "deltas_sha256" in meta:
+        with (folder / "deltas.npz").open("rb") as file:
+            actual = hashlib.file_digest(file, "sha256").hexdigest()
+        if meta["deltas_sha256"] != actual:
+            raise ValueError("替换表与误差矩阵的哈希不一致")
     pred = json.loads(prediction.read_text(encoding="utf-8"))
     chars = meta.get("charset")
     lines = meta.get("lines")
