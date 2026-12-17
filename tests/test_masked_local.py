@@ -91,6 +91,26 @@ class MaskedLocal(unittest.TestCase):
         )
         self.assertEqual(mod.notice_context(["天" * 40, "末尾"], 1), ("天" * 20, ""))
 
+    def test_context_check_requires_better_image_and_language(self):
+        vocab = {c: i for i, c in enumerate("甲乙丙")}
+        scores = np.array([[0, 0.3, -1], [0, 1, -1], [0, -0.1, -1], [0, 1, 3], [0, 0.05, -1]])
+        costs = np.array([[1, 0.2, 3], [0, 0.1, 3], [2, 0.1, 3], [2, 0.1, 1], [0.1, 0, 1]])
+        result, changes = mod.context_changes("甲" * 5, costs, "甲乙丙", vocab, scores)
+        self.assertEqual(result, "乙甲甲甲甲")
+        self.assertEqual(len(changes), 1)
+        self.assertAlmostEqual(changes[0]["combined_gain"], 0.62)
+        self.assertEqual(changes[0]["position"], 1)
+        with self.assertRaises(ValueError):
+            mod.context_changes("甲" * 5, costs, "甲乙丙", vocab, scores, scale=0)
+
+    def test_context_check_preserves_empty_and_unsupported_positions(self):
+        text = "甲?乙丙"
+        scores = np.tile([0.0, 3.0], (len(text), 1))
+        costs = np.array([[np.inf, 0], [1, 0], [1, 0], [1, 0]])
+        self.assertEqual(
+            mod.context_changes(text, costs, "甲乙", {"甲": 0, "乙": 1}, scores), (text, [])
+        )
+
     def test_main_with_mock_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)

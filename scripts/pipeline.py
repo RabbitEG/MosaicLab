@@ -26,6 +26,7 @@ def options(argv=None):
     p.add_argument("--wordlist", type=Path, help="用于固定字位或左上角取样的 point 行")
     p.add_argument("--causal", type=Path, help="本地整句重排模型目录")
     p.add_argument("--bert", type=Path, help="本地单字校对模型目录")
+    p.add_argument("--context-check", action="store_true", help="粗格均值图增加上下文复核")
     p.add_argument("--refine-notices", action="store_true", help="进一步复核通知中的重复短语")
     p.add_argument("--model-python", type=Path, default=Path(sys.executable))
     p.add_argument("--latin-penalty", type=float, default=0.0)
@@ -33,6 +34,8 @@ def options(argv=None):
     a = p.parse_args(argv)
     job = read_json(a.job)
     a.fixed = a.fixed or job["mode"] == "samples"
+    if a.context_check and (a.fixed or not a.bert or job["mode"] != "mean"):
+        p.error("--context-check 需要 mean 联合排版任务与 --bert")
     if a.refine_notices and (
         a.fixed
         or not a.bert
@@ -128,6 +131,20 @@ def run_layout(a, root):
             *thresholds,
         )
         latest = a.out / "masked"
+    if a.context_check:
+        model_step(
+            a,
+            "masked_local.py",
+            table,
+            "--model",
+            a.bert,
+            "--prediction",
+            latest / "prediction.json",
+            "--out",
+            a.out / "context",
+            "--context-check",
+        )
+        latest = a.out / "context"
     if a.refine_notices:
         model_step(
             a,
@@ -179,7 +196,7 @@ def main(argv=None):
     write_json(a.out / "prediction.json", result)
     stages = [
         {"name": stage, "sha256": digest(a.out / stage / "prediction.json")}
-        for stage in ("fixed", "joint", "causal", "dates", "masked", "refined", "terms")
+        for stage in ("fixed", "joint", "causal", "dates", "masked", "context", "refined", "terms")
         if (a.out / stage / "prediction.json").is_file()
     ]
     write_json(

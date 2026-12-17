@@ -19,3 +19,16 @@ python scripts/masked_local.py runs/substitute --model private/bert --prediction
 每轮对所有行使用上一轮的结果，同时更新各处。每行前后各取最多 20 个字符作上下文，较短的行按独立句子处理。连续数字后的年月日、星期和编号等结构会保持不变。其余位置同时考虑汉字与常用中文标点。标点换成汉字额外加 0.5 分，反向减 0.5 分。语言增益至少为 1，合并增益至少达到 margin。结果不变时提前停止，最多运行三轮。audit.json 记录每次修改的轮次。
 
 日期和其他文字的视觉代价始终来自同一份冻结矩阵。若几行来自不同话题，旁边的文字也可能误导模型。
+
+## 粗格均值图的额外复核
+
+在完整流程里，同一张图片的几行消息来自同一话题时，给 mean 联合排版任务同时传入 `--bert` 与 `--context-check`。这会在 masked/ 的常规逐行校字之后，额外写入 context/。也可以单独从已有校字结果重放这一步。
+
+```bash
+python scripts/masked_local.py runs/reading/substitute --model private/bert \
+  --prediction runs/reading/masked/prediction.json --context-check --out runs/context
+```
+
+复核阶段取前后各最多 20 个字符作上下文。先在字表与模型词表共有的汉字中，按语言分数减去视觉代价除以 scale 选出第一名。只有该字的语言分数更高，视觉代价更低且小于 0.5，合并分数至少提高 0.5，才整位替换。首选不合格时保留原字。复核门槛固定，普通校字的 margin 与 visual-limit 不参与这一步。默认 scale 为 2.5。
+
+该选项不会改动英文字母或数字。邻行可能与正文无关，复核也可能强化错误。按行查阅 audit.json 中的图像和语言增益，再决定是否使用复核结果。

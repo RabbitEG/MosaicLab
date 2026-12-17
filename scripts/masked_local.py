@@ -113,6 +113,52 @@ def choose(
     return "".join(result), changes
 
 
+def context_changes(text, costs, chars, vocab, logprobs, scale=2.5):
+    """Veto the best combined alternative unless BOTH sources prefer it.
+
+    Test the best first. Filtering to the low-cost set first would allow a
+    runner-up to pass even when the preferred word conflicts with the image.
+    """
+    if (
+        not math.isfinite(scale)
+        or scale <= 0
+        or costs.shape != (len(text), len(chars))
+        or logprobs.shape[0] != len(text)
+    ):
+        raise ValueError("复核参数或矩阵尺寸不正确")
+    available = {c: i for i, c in enumerate(chars) if chinese(c) and c in vocab}
+    ids = np.array(list(available.values()), dtype=int)
+    tokens = np.array([vocab[c] for c in available], dtype=int)
+    updated = list(text)
+    edits = []
+    for i, c in enumerate(text):
+        if c not in available:
+            continue
+        orig = available[c]
+        prev = float(costs[i, orig])
+        if not math.isfinite(prev) or prev <= 0:
+            continue
+        joint = logprobs[i, tokens] - costs[i, ids] / scale
+        best = ids[joint.argmax()]
+        after = float(costs[i, best])
+        lm = float(logprobs[i, vocab[chars[best]]] - logprobs[i, vocab[c]])
+        gain = lm + (prev - after) / scale
+        if math.isfinite(lm) and lm > 0 and after < min(prev, 0.5) and gain >= 0.5:
+            updated[i] = chars[best]
+            edits.append(
+                {
+                    "position": i + 1,
+                    "from": c,
+                    "to": chars[best],
+                    "visual_delta_original": prev,
+                    "visual_delta_new": after,
+                    "language_gain": lm,
+                    "combined_gain": gain,
+                }
+            )
+    return "".join(updated), edits
+
+
 def load_inputs(folder, prediction):
     meta = json.loads((folder / "substitutions.json").read_text(encoding="utf-8"))
     pred = json.loads(prediction.read_text(encoding="utf-8"))
@@ -214,7 +260,12 @@ def main():
     parser.add_argument(
         "--notices", action="store_true", help="通知类点采样使用相邻行、常用标点和三轮复核"
     )
+    parser.add_argument(
+        "--context-check", action="store_true", help="用上下文复核，仅接受图像与语言均改善的替换"
+    )
     args = parser.parse_args()
+    if args.context_check and args.notices:
+        parser.error("--context-check 与 --notices 不能同时使用")
     if args.threads < 1 or args.batch_size < 1:
         parser.error("threads 和 batch-size 必须为正整数")
     if args.out.exists():
@@ -236,19 +287,26 @@ def main():
         for i, item in enumerate(audit):
             ident = item["id"]
             text = previous[ident]
-            before, after = notice_context(lines, i) if args.notices else ("", "")
-            logprobs = masked_scores(model, vocab, text, args.batch_size, before, after)
-            new, changes = choose(
-                text,
-                arrays[ident],
-                meta["charset"],
-                vocab,
-                logprobs,
-                scale=args.scale,
-                margin=args.margin,
-                visual_limit=args.visual_limit,
-                notices=args.notices,
+            before, after = (
+                notice_context(lines, i) if args.notices or args.context_check else ("", "")
             )
+            logprobs = masked_scores(model, vocab, text, args.batch_size, before, after)
+            if args.context_check:
+                new, changes = context_changes(
+                    text, arrays[ident], meta["charset"], vocab, logprobs, args.scale
+                )
+            else:
+                new, changes = choose(
+                    text,
+                    arrays[ident],
+                    meta["charset"],
+                    vocab,
+                    logprobs,
+                    scale=args.scale,
+                    margin=args.margin,
+                    visual_limit=args.visual_limit,
+                    notices=args.notices,
+                )
             output[ident] = new
             item["changes"].extend(dict(change, iteration=pass_id + 1) for change in changes)
             print(f"{ident} 第 {pass_id + 1} 轮替换 {len(changes)} 处", flush=True)
@@ -263,8 +321,9 @@ def main():
             {
                 "scale": args.scale,
                 "notices": args.notices,
-                "margin": args.margin,
-                "visual_limit": args.visual_limit,
+                "context_check": args.context_check,
+                "margin": 0.5 if args.context_check else args.margin,
+                "visual_limit": 0.5 if args.context_check else args.visual_limit,
                 "lines": audit,
             },
             ensure_ascii=False,

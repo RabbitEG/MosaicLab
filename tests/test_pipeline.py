@@ -67,6 +67,26 @@ class Pipeline(unittest.TestCase):
         )
         self.assertIn(self.out / "masked/prediction.json", step.call_args_list[-1].args)
 
+    def test_mean_context_check_uses_previous_output(self):
+        write_json(self.job, {"mode": "mean"})
+        flags = ["--context-check"]
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            pipeline.options(self.args + flags)
+        a = pipeline.options(self.args + flags + ["--bert", str(self.base)])
+        with (
+            patch.object(pipeline, "run_joint"),
+            patch.object(pipeline, "run_substitute"),
+            patch.object(pipeline, "model_step") as step,
+        ):
+            last = pipeline.run_layout(a, self.out / "joint")
+        self.assertEqual(last, self.out / "context")
+        self.assertEqual(step.call_count, 2)
+        self.assertIn("--context-check", step.call_args.args)
+        self.assertIn(self.out / "masked/prediction.json", step.call_args.args)
+        write_json(self.job, {"mode": "point"})
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            pipeline.options(self.args + flags + ["--bert", str(self.base)])
+
     def test_stages_and_provenance(self):
         write_json(self.job, {"mode": "point"})
         a = self.args + [

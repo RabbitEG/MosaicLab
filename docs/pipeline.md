@@ -26,6 +26,8 @@ python scripts/pipeline.py runs/first/job.json --out runs/reviewed \
 
 使用 [本地因果模型](rerank.md) 时加 `--causal`。缩写易断开时可试 `--latin-penalty 2`，需同时指定因果模型。使用 [本地掩码模型](masked.md) 校字时加 `--bert`。两个模型可以单独启用。可用 `--model-python /path/to/python` 指定另一环境的解释器，需包含 NumPy、PyTorch、Transformers 和 safetensors。所有模型均从本机加载。普通单点图校字使用 scale 1、margin 1.8、visual-limit 14，均值图采用校字脚本的默认参数。参数是在现有样本上试出的，换字体或消息类型应当复核。
 
+粗格均值图可在 `--bert` 基础上加 `--context-check`，结合相邻消息再做一次[图像与语言双重检查](masked.md#粗格均值图的额外复核)。两者都支持改动时才换字。
+
 ## 单点图先估字宽
 
 如果打码工具在每格复制左上角像素，长句中混杂日期、数字和缩写，可以在 job.json 顶层加入以下配置。完整任务仍要有字体、行框、字表与字数。下例刻意限制为中文和数字。带英文的短消息可把 latin 改为 true。
@@ -92,6 +94,7 @@ python -m mosaiclab.review runs/reading private/proposal.json --out runs/assiste
 | dates/audit.json | 日期分支选定的参考年、支持次数与各位置调整 |
 | terms/terms.json | 词表匹配和替换记录 |
 | refined/audit.json | 可选通知复核的八轮预测、重复片段和最终替换 |
+| context/audit.json | 均值图可选的上下文复核及两项分数变化 |
 | masked/audit.json | 掩码模型建议修改的字位、图像与语言分数变化 |
 | review.json | 开启 sensitivity 后，视觉首选翻转或有并列第一的字位 |
 | fixed/report.html | 固定字位报告。可选 terms/ 保留词表结果 |
