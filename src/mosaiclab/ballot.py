@@ -2,6 +2,7 @@
 
 import argparse
 import math
+import random
 from pathlib import Path
 
 import numpy as np
@@ -32,13 +33,16 @@ def _measure(text, matrix, index, limit):
     return misses
 
 
-def run_ballot(folder, prediction, proposals, out):
-    """Select the only visually eligible candidate if it is a model's first choice."""
+def run_ballot(folder, prediction, proposals, out, *, judges=()):
+    """Select a unique eligible first choice, optionally resolving ties via external votes."""
     folder, prediction, out = Path(folder), Path(prediction), Path(out)
     if not isinstance(proposals, (list, tuple)) or not proposals:
         raise ValueError("at least one proposal file is required")
     files = [Path(p) for p in proposals]
-    resolved = [p.resolve(strict=True) for p in files]
+    reviewers = [Path(p) for p in judges]
+    if len(reviewers) == 1:
+        raise ValueError("multiple independent judges are required")
+    resolved = [p.resolve(strict=True) for p in files + reviewers]
     for i, path in enumerate(resolved):
         if any(path.samefile(other) for other in resolved[:i]):
             raise ValueError("duplicate proposal file")
@@ -103,6 +107,14 @@ def run_ballot(folder, prediction, proposals, out):
         ):
             raise ValueError("each proposal must be a list of strings")
         model_data.append(model)
+    opinions = [read_json(p) for p in reviewers]
+    if any(
+        not isinstance(o, dict)
+        or not all(isinstance(v, str) for v in o.values())
+        or (o and not set(ids).intersection(o))
+        for o in opinions
+    ):
+        raise ValueError("judge must return a matching line-to-string mapping or abstain")
     index = {c: i for i, c in enumerate(chars)}
     choices, audit_lines = {}, []
     with np.load(matrix_path, allow_pickle=False) as arrays:
@@ -131,6 +143,18 @@ def run_ballot(folder, prediction, proposals, out):
                 choice, reason = base[ident], "no_eligible_candidate"
             elif len(eligible) > 1:
                 choice, reason = base[ident], "multiple_eligible_candidates"
+                if opinions:
+                    reason = "no_endorsed_first_choice"
+                    for item in eligible:
+                        voters = [
+                            i for i, o in enumerate(opinions, 1) if o.get(ident) == item["text"]
+                        ]
+                        item["judges"] = voters
+                        if len(voters) > len(opinions) / 2 and any(
+                            source["rank"] == 1 for source in item["sources"]
+                        ):
+                            choice = item["text"]
+                            reason = "unchanged" if choice == base[ident] else "endorsed"
             elif not any(source["rank"] == 1 for source in eligible[0]["sources"]):
                 choice, reason = base[ident], "eligible_not_ranked_first"
             else:
@@ -156,9 +180,26 @@ def run_ballot(folder, prediction, proposals, out):
         proposals=[dict(model=i, sha256=digest(path)) for i, path in enumerate(files, 1)],
         lines=audit_lines,
     )
+    if opinions:
+        manifest["judges"] = [
+            dict(judge=i, sha256=digest(path), votes={k: o[k] for k in ids if k in o})
+            for i, (path, o) in enumerate(zip(reviewers, opinions, strict=True), 1)
+        ]
     fresh(out)
     write_json(out / "prediction.json", choices)
     write_json(out / "audit.json", manifest)
+    # Keep the same randomization on replay, without exposing the origin or rank.
+    rng = random.Random(901)
+    sheet = {}
+    for row in audit_lines:
+        options = list(
+            dict.fromkeys(
+                [row["original"]] + [item["text"] for item in row["candidates"] if item["eligible"]]
+            )
+        )
+        rng.shuffle(options)
+        sheet[row["id"]] = options
+    write_json(out / "review.json", sheet)
     return choices
 
 
@@ -168,8 +209,9 @@ def main(argv=None):
     parser.add_argument("base", type=Path)
     parser.add_argument("proposals", nargs="+", type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--judge", type=Path, action="append", default=[])
     args = parser.parse_args(argv)
-    run_ballot(args.run, args.base, args.proposals, args.out)
+    run_ballot(args.run, args.base, args.proposals, args.out, judges=args.judge)
 
 
 if __name__ == "__main__":

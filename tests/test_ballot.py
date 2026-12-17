@@ -60,6 +60,38 @@ class BallotTests(unittest.TestCase):
         write_json(self.base, self.texts)
         np.savez(self.run / "errors.npz", **self.arrays)
 
+    def test_judges_choose_only_eligible_firsts(self):
+        judges = [self.root / f"judge-{i}.json" for i in range(3)]
+        for path in judges:
+            write_json(path, {"multiple": "BA", "second": "BA", "invalid": "AB", "extra": "noise"})
+        write_json(judges[-1], {})
+        out = self.root / "voted"
+        result = run_ballot(self.run, self.base, [self.model1, self.model2], out, judges=judges)
+        self.assertEqual(result["multiple"], "BA")
+        self.assertEqual(result["invalid"], "AA")
+        self.assertEqual(result["second"], "AA")
+        meta = read_json(out / "audit.json")
+        self.assertNotIn("extra", meta["judges"][0]["votes"])
+        self.assertEqual(meta["lines"][1]["reason"], "endorsed")
+        self.assertEqual(meta["lines"][1]["candidates"][0]["judges"], [1, 2])
+        for vote in ("AB", "ZA", "AC", "BA"):
+            write_json(judges[1], {"multiple": vote if vote != "BA" else "AA"})
+            result = run_ballot(
+                self.run, self.base, [self.model1, self.model2], self.root / vote, judges=judges
+            )
+            self.assertEqual(result["multiple"], "AA")
+
+    def test_judge_requires_independent_files_and_valid_votes(self):
+        j = self.root / "j.json"
+        write_json(j, {"multiple": "BA"})
+        other = self.root / "j2.json"
+        write_json(other, {"multiple": ["BA"]})
+        for votes in ([j], [j, j], [j, other], [j, self.model2]):
+            with self.assertRaises(ValueError):
+                run_ballot(
+                    self.run, self.base, [self.model1, self.model2], self.root / "out", judges=votes
+                )
+
     def test_unique_valid_first_and_all_rejections(self):
         out = self.root / "out"
         result = run_ballot(self.run, self.base, [self.model1, self.model2], out)
@@ -70,6 +102,10 @@ class BallotTests(unittest.TestCase):
         self.assertEqual(result["empty"], "")
         self.assertEqual(result["missing"], "AA")
         self.assertEqual(read_json(out / "prediction.json"), result)
+        sheet = read_json(out / "review.json")
+        self.assertEqual(set(sheet["one"]), {"BA", "AA"})
+        self.assertEqual(len(sheet["one"]), 2)
+        self.assertEqual(sheet["invalid"], ["AA"])
         audit = read_json(out / "audit.json")
         lines = {row["id"]: row for row in audit["lines"]}
         self.assertEqual(lines["one"]["reason"], "selected")

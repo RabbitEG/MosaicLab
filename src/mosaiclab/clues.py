@@ -296,10 +296,18 @@ def make_clues(
             )
         summary.append("")
     fresh(out)
+    np.savez_compressed(
+        out / "scores.npz",
+        **packed,
+        charset=np.asarray(chars),
+        log_freq=prior,
+        line_ids=np.asarray([line["id"] for line in lines]),
+    )
     write_json(
         out / "clues.json",
         dict(
             inputs=inputs,
+            scores_sha256=digest(out / "scores.npz"),
             lines=lines,
             shortlist=shortlist,
             phrases=phrases,
@@ -307,13 +315,6 @@ def make_clues(
             ordered_charset=ordered_charset,
             mode="substitute" if joint else meta["mode"],
         ),
-    )
-    np.savez_compressed(
-        out / "scores.npz",
-        **packed,
-        charset=np.asarray(chars),
-        log_freq=prior,
-        line_ids=np.asarray([line["id"] for line in lines]),
     )
     (out / "summary.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
     return lines

@@ -42,6 +42,8 @@ python -m mosaiclab.clues runs/reading/substitute --out runs/clues \
 
 有词库时加 `--dictionary private/words.txt`。先看 summary.txt，再到 clues.json 查完整候选。多份模型提案可以按整句或逐字核对。每一步保留原预测和修改依据。
 
+短句有多种读法时，按[先拼词，再复核整句](docs/fill.md)生成带空位的词组提示和打乱顺序的复核表。对字母缩写及标点引起的错位，可重新排版后比较整行像素。
+
 ## 选择识别方法
 
 - 文字含数字、日期或英文时，优先试 [联合排版与文字搜索](docs/joint.md)。用 joint 推断字宽，再用 substitute 查每个位置的替代字。需要额外安装 `python -m pip install -e '.[points]'`。
