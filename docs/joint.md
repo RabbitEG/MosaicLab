@@ -54,6 +54,9 @@ joint 对每个保留的起点遍历字表，排除字体缺字和字宽超出�
 
 ## 输出与复核
 
+如已用语言模型选择整句，可以给 substitute 指定 `--prediction runs/ranked/prediction.json`，此时从保留的候选中选择与预测一致的布局。任意改写的文本无法直接使用。加 `--sensitivity 0.05` 可以标出对墨量敏感的字。详见 [组合运行与单点预估字宽](pipeline.md)。
+
+
 - joint.json 保留每行的参数、整句代价、推定字位横坐标 x 和额外间距出现的下标 spaced。x 是相对整张图的像素坐标，spaced 从 0 开始。prediction.json 是行号到首选句子的映射。
 - 有彩色符号时可在任务顶层设置 emoji_font，提供本机 Noto Color Emoji 的字体文件。适合中性气泡，要求整图零点网格。程序在高饱和度的小区域枚举字体中的单码点，用各色块的通道差比较。monochrome.json 保存未替换前的文字，joint.json 中的 symbols 保存替换候选。该功能假定 109 像素的字体位图规格，不覆盖跨平台差异和多个码点组成的符号。彩色贴纸也会误触发。
 - substitute 锁定联合搜索的首选排版和相邻字，减去目标字的墨量，再逐个加入宽度相近的候选。输出的 deltas.npz 含筛选前的误差增量。substitutions.json 保留不超过门槛的全部字，position 从 1 开始。--tolerance 控制候选前进距离的最大差，默认 0.5 像素。它不能独立校正错位或用于证明唯一解。彩色符号仍看 symbols。

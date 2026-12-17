@@ -370,7 +370,9 @@ def _decode(proj, start, end, count, lm):
     return out
 
 
-def decode_line(image, box, count, step, origin, mode, bg, fg, bank, layout, lm=None, k=3):
+def decode_line(
+    image, box, count, step, origin, mode, bg, fg, bank, layout, lm=None, k=3, *, width_first=None
+):
     """Return distinct candidate strings and inferred origins for a single line."""
     if mode not in ("mean", "point") or type(step) is not int or step < 1:
         raise ValueError("joint 支持整数网格的 mean 和 point")
@@ -382,10 +384,19 @@ def decode_line(image, box, count, step, origin, mode, bg, fg, bank, layout, lm=
     projection = _Projection(bank, layout, obs, ys, step, mode)
     pool = []
     try:
-        for offset in layout.offsets:
-            start = box[0] - x0 + offset
-            for cost, path in _decode(projection, start, box[2] - x0, count, lm):
-                pool.append((cost, path, offset))
+        if width_first is not None:
+            from .width_first import WidthOptions, width_paths
+
+            if not isinstance(width_first, dict):
+                raise ValueError("width_first 需要配置对象")
+            pool = width_paths(
+                projection, WidthOptions(**width_first), box[0] - x0, box[2] - x0, count, lm, k
+            )
+        else:
+            for offset in layout.offsets:
+                start = box[0] - x0 + offset
+                for cost, path in _decode(projection, start, box[2] - x0, count, lm):
+                    pool.append((cost, path, offset))
     finally:
         projection.clear()
     found = {}
@@ -442,6 +453,7 @@ def run_joint(path: Path, out: Path, *, k=3, corpus=None, legacy=None):
             layout,
             lm,
             k,
+            width_first=job.get("width_first"),
         )
         symbols = []
         if color_font and candidates:
@@ -480,6 +492,8 @@ def run_joint(path: Path, out: Path, *, k=3, corpus=None, legacy=None):
         lines=results,
         approximate=True,
     )
+    if job.get("width_first") is not None:
+        manifest["width_first"] = job["width_first"]
     if color_font:
         manifest["emoji_font_sha256"] = digest(color_font)
     if lm:

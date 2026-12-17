@@ -98,6 +98,10 @@ def build_parser():
     subtable = sub.add_parser("substitute", help="固定最佳排版，逐字复核邻字与等宽替换")
     subtable.add_argument("job", type=Path)
     subtable.add_argument("joint", type=Path)
+    subtable.add_argument("--prediction", type=Path, help="根据重排结果选择已有的整行排版")
+    subtable.add_argument(
+        "--sensitivity", type=float, default=0.0, help="上下调整墨量，记录最优字是否变化"
+    )
     subtable.add_argument("--limit", type=float, default=10.0)
     subtable.add_argument("--tolerance", type=float, default=0.5)
     output_flag(subtable)
@@ -189,7 +193,15 @@ def dispatch(args):
     if args.command == "substitute":
         from .substitute import run_substitute
 
-        run_substitute(args.job, args.joint, args.out, args.limit, args.tolerance)
+        run_substitute(
+            args.job,
+            args.joint,
+            args.out,
+            args.limit,
+            args.tolerance,
+            prediction=args.prediction,
+            sensitivity=args.sensitivity,
+        )
         print(args.out / "substitutions.json")
         return
     if args.command == "terms":

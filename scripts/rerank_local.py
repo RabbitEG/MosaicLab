@@ -23,8 +23,16 @@ def shared_prefix_length(sequences):
     return min(map(len, sequences))
 
 
-def rerank_candidates(candidates, language_scores, alpha):
+def latin_boundaries(text):
+    """Count transitions into and out of ASCII letter runs inside a line."""
+    flags = [c.isascii() and c.isalpha() for c in text]
+    return sum(left != right for left, right in zip(flags, flags[1:]))
+
+
+def rerank_candidates(candidates, language_scores, alpha, latin_penalty=0.0):
     """Apply a language score to already measured candidates with stable ties."""
+    if not math.isfinite(latin_penalty) or latin_penalty < 0:
+        raise ValueError("invalid Latin boundary penalty")
     if len(candidates) != len(language_scores) or not math.isfinite(alpha) or alpha < 0:
         raise ValueError("invalid language scores or weight")
     if not candidates:
@@ -41,6 +49,7 @@ def rerank_candidates(candidates, language_scores, alpha):
         if not math.isfinite(cost) or not math.isfinite(lm):
             raise ValueError("candidate scores must be finite")
         delta = lm - baseline
+        penalty = latin_penalty * latin_boundaries(candidate["text"])
         result.append(
             {
                 "text": candidate["text"],
@@ -48,7 +57,8 @@ def rerank_candidates(candidates, language_scores, alpha):
                 "cost": cost,
                 "language_score": lm,
                 "language_delta": delta,
-                "score": -cost + alpha * delta,
+                "boundary_cost": penalty,
+                "score": -cost + alpha * delta - penalty,
             }
         )
     return sorted(result, key=lambda row: -row["score"])
@@ -76,7 +86,7 @@ def include_symbols(candidates, spans, top):
     return candidates
 
 
-def process_lines(lines, scorer, top, alpha, context_chars):
+def process_lines(lines, scorer, top, alpha, context_chars, latin_penalty=0.0):
     """Keep the original top candidate as context and return scores and choices."""
     if not isinstance(lines, list) or top < 1 or context_chars < 0:
         raise ValueError("invalid lines, top, or context length")
@@ -97,7 +107,7 @@ def process_lines(lines, scorer, top, alpha, context_chars):
         context = previous[-context_chars:] if context_chars else ""
         if candidates:
             scores = scorer([candidate["text"] for candidate in candidates], context)
-            ranked = rerank_candidates(candidates, scores, alpha)
+            ranked = rerank_candidates(candidates, scores, alpha, latin_penalty)
             prediction[row_id] = ranked[0]["text"]
             previous = candidates[0]["text"]
         else:
@@ -177,6 +187,9 @@ def main(argv=None):
     p.add_argument("--alpha", type=float, default=0.3)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--threads", type=int, default=6)
+    p.add_argument(
+        "--latin-penalty", type=float, default=0.0, help="英文字母和其他字符切换时的额外代价"
+    )
     p.add_argument("--context-chars", type=int, default=80)
     a = p.parse_args(argv)
     if (
@@ -186,6 +199,8 @@ def main(argv=None):
         or a.context_chars < 0
         or not math.isfinite(a.alpha)
         or a.alpha < 0
+        or not math.isfinite(a.latin_penalty)
+        or a.latin_penalty < 0
     ):
         p.error("top、batch-size 和 threads 必须为正，其他参数须为非负有限值")
     if not a.model.is_dir():
@@ -197,7 +212,9 @@ def main(argv=None):
     if not isinstance(data, dict) or not isinstance(data.get("lines"), list):
         p.error("joint.json 缺少 lines 列表")
     scorer = LocalCausalScorer(a.model.resolve(), a.batch_size, a.threads)
-    predictions, records = process_lines(data["lines"], scorer, a.top, a.alpha, a.context_chars)
+    predictions, records = process_lines(
+        data["lines"], scorer, a.top, a.alpha, a.context_chars, a.latin_penalty
+    )
     a.out.mkdir(parents=True, exist_ok=True)
     config = a.model / "config.json"
     details = {
@@ -210,6 +227,7 @@ def main(argv=None):
         "transformers_version": scorer.transformers_version,
         "top": a.top,
         "alpha": a.alpha,
+        "latin_penalty": a.latin_penalty,
         "batch_size": a.batch_size,
         "threads": a.threads,
         "context_chars": a.context_chars,

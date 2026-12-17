@@ -25,6 +25,18 @@ class Ranking(unittest.TestCase):
         self.assertEqual(rows[0]["cost"], 3)
         self.assertAlmostEqual(rows[1]["cost"], 4)
 
+    def test_optional_latin_boundary_cost(self):
+        self.assertEqual(rerank.latin_boundaries("中文"), 0)
+        self.assertEqual(rerank.latin_boundaries("aB#测试c"), 2)
+        candidates = [dict(text="甲A乙", cost=1), dict(text="甲AB", cost=2)]
+        base = rerank.rerank_candidates(candidates, [-4, -4], 0)
+        self.assertEqual(base[0]["text"], "甲A乙")
+        adjusted = rerank.rerank_candidates(candidates, [-4, -4], 0, 2)
+        self.assertEqual(adjusted[0]["text"], "甲AB")
+        self.assertEqual(adjusted[0]["boundary_cost"], 2)
+        with self.assertRaises(ValueError):
+            rerank.rerank_candidates(candidates, [-4, -4], 0, -1)
+
     def test_shared_prefix(self):
         self.assertEqual(rerank.shared_prefix_length([[1, 2, 3], [1, 2, 4]]), 2)
         self.assertEqual(rerank.shared_prefix_length([[1, 2], [1, 2, 4]]), 2)

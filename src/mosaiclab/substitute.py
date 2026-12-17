@@ -14,7 +14,9 @@ from .joint import FontBank, Layout, _observations, _Projection
 from .workflow import digest, fresh, read_json, resolve, write_json
 
 
-def replacements(image, box, grid, mode, bg, fg, bank, layout, path, *, tolerance=0.5):
+def replacements(
+    image, box, grid, mode, bg, fg, bank, layout, path, *, tolerance=0.5, gain_sweep=None
+):
     """Return per-position relative visual costs in original alphabet order."""
     if not np.isfinite(tolerance) or tolerance < 0:
         raise ValueError("width tolerance must be nonnegative")
@@ -55,6 +57,20 @@ def replacements(image, box, grid, mode, bg, fg, bank, layout, path, *, toleranc
                     if 0 <= offset < proj.cols:
                         col = errors[:, offset]
                         col -= proj.shrink * col.mean(1, keepdims=True)
+            if gain_sweep is not None:
+                # The projection and edge shrink are linear in glyph ink.
+                # Rerender the entire line under a multiplicative ink change.
+                target = proj.obs[start : start + proj.cols].copy()
+                if proj.shrink:
+                    for edge in proj.edges:
+                        offset = edge + proj.pad - start
+                        if 0 <= offset < proj.cols:
+                            target[offset] -= proj.shrink * target[offset].mean()
+                for factor, winners in gain_sweep.items():
+                    scaled = errors * factor + target * (1.0 - factor)
+                    values = np.square(scaled).sum((1, 2))
+                    best = proj.ids[use][np.flatnonzero(values == values.min())]
+                    winners.append("".join(bank.chars[t] for t in best))
             vals = np.square(errors).sum((1, 2))
             costs[pos, proj.ids[use]] = (vals - vals.min()) / (2 * layout.sigma**2)
         return costs
@@ -62,10 +78,39 @@ def replacements(image, box, grid, mode, bg, fg, bank, layout, path, *, toleranc
         proj.clear()
 
 
-def run_substitute(job_file: Path, joint_file: Path, out: Path, limit=10.0, tolerance=0.5):
+def select_path(row, chosen):
+    """Match a reranked prediction to one measured layout, before any edits."""
+    if not isinstance(chosen, str):
+        raise ValueError("预测必须是字符串")
+    if not chosen and not row["candidates"]:
+        return None
+    symbols = {
+        s["position"]: {m["character"] for m in s["matches"]} for s in row.get("symbols", [])
+    }
+    for candidate in row["candidates"]:
+        text = candidate["text"]
+        if len(text) == len(chosen) and all(
+            a == b or b in symbols.get(i, ()) for i, (a, b) in enumerate(zip(text, chosen))
+        ):
+            return candidate
+    raise ValueError(f"{row['id']} 的预测不在已有排版候选中")
+
+
+def run_substitute(
+    job_file: Path,
+    joint_file: Path,
+    out: Path,
+    limit=10.0,
+    tolerance=0.5,
+    *,
+    prediction=None,
+    sensitivity=0.0,
+):
     """Build unrestricted matrices and an inclusive-threshold model input."""
     if not np.isfinite(limit) or limit < 0:
         raise ValueError("limit must be nonnegative")
+    if not 0 <= sensitivity < 1:
+        raise ValueError("sensitivity 应在 [0, 1) 内")
     job = read_json(job_file)
     joint = read_json(joint_file)
     image = resolve(job_file.parent, job["image"])
@@ -79,18 +124,32 @@ def run_substitute(job_file: Path, joint_file: Path, out: Path, limit=10.0, tole
     bank = FontBank(font, joint["font_index"], chars)
     with Image.open(image) as src:
         im = src.convert("RGB")
+    chosen = None
+    if prediction is not None:
+        chosen = read_json(prediction)
+        if not isinstance(chosen, dict) or set(chosen) != {r["id"] for r in joint["lines"]}:
+            raise ValueError("预测与排版的行号不一致")
+    paths = []
+    for row in joint["lines"]:
+        best = row["candidates"][0] if row["candidates"] else None
+        paths.append(select_path(row, chosen[row["id"]]) if chosen is not None else best)
     fresh(out)
     lines = []
     matrices = {}
-    for row in joint["lines"]:
+    for row, winner in zip(joint["lines"], paths):
         ident = row["id"]
         item = dict(id=ident, slots=[], text="")
         lines.append(item)
-        if not row["candidates"]:
+        if winner is None:
             continue
-        winner = row["candidates"][0]
-        item["text"] = winner["text"]
+        item["text"] = chosen[ident] if chosen is not None else winner["text"]
+        if chosen is not None:
+            item["layout_text"] = winner["text"]
+            item["joint_rank"] = row["candidates"].index(winner) + 1
         layout = Layout(**row["layout"])
+        sweep = None
+        if sensitivity:
+            sweep = {factor: [] for factor in (1 - sensitivity, 1.0, 1 + sensitivity)}
         vals = replacements(
             im,
             row["box"],
@@ -102,6 +161,7 @@ def run_substitute(job_file: Path, joint_file: Path, out: Path, limit=10.0, tole
             layout,
             winner,
             tolerance=tolerance,
+            gain_sweep=sweep,
         )
         key = f"line_{len(lines)}"
         matrices[key] = vals
@@ -116,14 +176,23 @@ def run_substitute(job_file: Path, joint_file: Path, out: Path, limit=10.0, tole
                     delta=loss[ids].round(5).tolist(),
                 )
             )
+            if sweep:
+                winners = [letters[i] for letters in sweep.values()]
+                item["slots"][-1].update(
+                    gain_winners=winners,
+                    rank_changed=len(set(winners)) > 1,
+                    tied=any(len(chars_at_min) > 1 for chars_at_min in winners),
+                )
     np.savez_compressed(out / "deltas.npz", **matrices)
     write_json(
         out / "substitutions.json",
         dict(
             joint_sha256=digest(joint_file),
+            prediction_sha256=digest(prediction) if prediction is not None else None,
             charset=chars,
             limit=limit,
             width_tolerance=tolerance,
+            sensitivity=sensitivity,
             lines=lines,
         ),
     )

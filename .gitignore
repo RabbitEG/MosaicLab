@@ -48,3 +48,8 @@ dist/
 **/prediction.json
 **/monochrome.json
 **/rerank.json
+**/audit.json
+**/review.json
+**/pipeline.json
+**/terms.json
+*.safetensors

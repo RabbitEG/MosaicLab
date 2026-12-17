@@ -12,7 +12,7 @@ from PIL import Image
 
 from mosaiclab.joint import Layout, _prune, decode_line, run_joint
 from mosaiclab.renderer import GlyphAtlas
-from mosaiclab.substitute import replacements, run_substitute
+from mosaiclab.substitute import replacements, run_substitute, select_path
 
 
 class Joint(unittest.TestCase):
@@ -152,6 +152,18 @@ class Joint(unittest.TestCase):
         self.assertGreater(costs[2, 2], 0)
         self.assertTrue(np.isinf(costs[2, 1]))
         self.assertTrue(np.isinf(costs[:2, 0]).all())
+
+    def test_select_measured_layout(self):
+        a, b = {"text": "字X"}, {"text": "句Y"}
+        row = dict(id="m", candidates=[a, b])
+        self.assertIs(select_path(row, "句Y"), b)
+        with self.assertRaisesRegex(ValueError, "不在"):
+            select_path(row, "句Z")
+        with self.assertRaises(ValueError):
+            select_path(row, None)
+        row["symbols"] = [{"position": 1, "matches": [{"character": "★"}]}]
+        self.assertIs(select_path(row, "句★"), b)
+        self.assertIsNone(select_path(dict(id="m", candidates=[]), ""))
 
     def test_pruning_ties(self):
         scores = np.array([[1.0, 1.0, np.inf], [0.0, 1.0, 2.0]])

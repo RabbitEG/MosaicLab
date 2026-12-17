@@ -20,6 +20,17 @@ mosaiclab view runs/demo/eval/comparison.html
 
 演示会自动查找常见中英文字体。找不到时可在 demo 后加 `--font /path/to/font.ttf`，字体集合还可加 `--font-index 0`。演示使用自生成的文字和已知排版，目的是验证安装与流程。重新实验时使用新的空输出目录，避免混入旧结果。
 
+## 运行一套完整流程
+
+准备好行框配置后，在源码根目录运行下列命令。示例使用联合搜索，需要先安装 FreeType 支持。详见 [完整流程与各步输出](docs/pipeline.md)。
+
+```bash
+python -m pip install -e '.[points]'
+python scripts/pipeline.py runs/first/job.json --out runs/reading --sensitivity 0.05
+```
+
+最后的文本在 prediction.json。review.json 标记墨量稍变就会换字或有并列第一的位置。固定字位和手机 samples 任务请省略 sensitivity。可选 [整句重排](docs/rerank.md) 和 [逐字校对](docs/masked.md)，模型均在本机运行。
+
 ## 选择识别方法
 
 - 文字含数字、日期或英文时，优先试 [联合排版与文字搜索](docs/joint.md)。用 joint 推断字宽，再用 substitute 查每个位置的替代字。需要额外安装 `python -m pip install -e '.[points]'`。
