@@ -100,6 +100,16 @@ class BigramLM:
         values = np.where(indices == -2, 1.0, self._freq[indices] + 1.0)
         return values / values.sum()
 
+    def rarity(self) -> np.ndarray:
+        """Capped log-frequency shortfall for Han characters, in alphabet order."""
+        freq = self.unigram()
+        han = np.array(["\u4e00" <= c <= "\u9fff" for c in self.chars])
+        costs = np.zeros_like(freq)
+        if han.any():
+            values = freq[han]
+            costs[han] = np.log(values.mean() / values).clip(0, 8)
+        return costs
+
     def transition(self, left: np.ndarray, right: np.ndarray) -> np.ndarray:
         """Return log scores for candidate-index arrays, with -1 as sentinel."""
         x, y = self._index[left], self._index[right]

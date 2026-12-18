@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .bitmap import bitmap_pixels
+
 
 def match_points(
     image: Image.Image,
@@ -132,11 +134,7 @@ def match_points(
         bmp = glyph.bitmap
         if not bmp.rows or not bmp.width:
             continue
-        pitch = abs(bmp.pitch)
-        pixels = np.asarray(bmp.buffer, dtype=np.uint8).reshape(bmp.rows, pitch)
-        if bmp.pitch < 0:
-            pixels = pixels[::-1]
-        pixels = pixels[:, : bmp.width]
+        pixels = bitmap_pixels(bmp)
         for pos in range(count):
             origin = int(left + pos * advance + 0.5)
             x = p[:, 0] - origin - glyph.bitmap_left

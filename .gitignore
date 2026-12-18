@@ -57,3 +57,6 @@ dist/
 **/provenance.json
 **/clues.json
 **/summary.txt
+**/recipe.json
+**/coverage.json
+**/proposals.json

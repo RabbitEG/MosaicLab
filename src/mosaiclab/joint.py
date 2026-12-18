@@ -51,6 +51,7 @@ class Layout:
     slack: float = 0.48
     border: float = 0.0
     width_sigma: float = 0.105
+    frequency_weight: float = 0.0
 
     def __post_init__(self):
         if not 0 <= self.border <= 1 or not 0 < self.width_sigma <= 1:
@@ -79,6 +80,7 @@ class Layout:
             0 <= x <= 100
             for x in (
                 self.lm_weight,
+                self.frequency_weight,
                 self.category_weight,
                 self.run_bonus,
                 self.progress,
@@ -282,6 +284,8 @@ def _decode(proj, start, end, count, lm):
     trailing = np.array([c in "，、。！？：；）》】" for c in chars])
     prior = np.array([0, 0.2, 1.0, 3.0, 5.0, 9.0])[category[:-1]] * cfg.category_weight
     if lm is not None:
+        if cfg.frequency_weight:
+            prior += cfg.frequency_weight * lm.rarity()[ids]
         backoff = (-lm.transition(np.array([-1]), ids)[0]).clip(5, 10).astype("f")
 
     def tick(x):
@@ -380,6 +384,8 @@ def decode_line(
         raise ValueError("origin 应为两个整数")
     if count < 1 or k < 1 or (lm and lm.chars != bank.chars):
         raise ValueError("无效字数、候选数或模型字表")
+    if layout.frequency_weight and lm is None:
+        raise ValueError("frequency_weight 需要提供语言模型")
     obs, x0, ys = _observations(image, box, step, origin, bg, fg)
     projection = _Projection(bank, layout, obs, ys, step, mode)
     pool = []
@@ -415,6 +421,29 @@ def decode_line(
     return list(found.values())
 
 
+def _schedule_probe(rows, options, decode):
+    """Require two different date/time fields on a single tentative line."""
+    from .date_consistency import temporal_fields
+    from .width_first import WidthOptions
+
+    normal = dict(options, schedule=False)
+    WidthOptions(**normal)
+    schedule = dict(options, schedule=True, latin=False, fallback_latin=normal.get("latin", True))
+    trials = []
+    cache = {}
+    for row in rows:
+        # Even the shortest pair of month-day or hour-minute fields needs eight slots.
+        if row["count"] < 8:
+            continue
+        candidates = decode(row, schedule)
+        cache[row["id"]] = candidates
+        count = temporal_fields(candidates[0]["text"]) if candidates else 0
+        trials.append(dict(id=row["id"], fields=count))
+        if count >= 2:
+            return schedule, trials, cache
+    return normal, trials, {}
+
+
 def run_joint(path: Path, out: Path, *, k=3, corpus=None, legacy=None):
     """Read only job, font, image, alphabet and optional local model."""
     job = read_json(path)
@@ -435,26 +464,37 @@ def run_joint(path: Path, out: Path, *, k=3, corpus=None, legacy=None):
     if color_font and any(v % grid["step"] for v in grid["origin"]):
         raise ValueError("彩色字体匹配目前要求网格原点位于整图零点")
     fresh(out)
-    results = []
-    for row in rows:
-        layout = layout_for(job, row)
-        bg = row.get("bg", job.get("bg", 255))
-        fg = row.get("fg", job.get("fg", 0))
-        candidates = decode_line(
+
+    def decode(row, options):
+        return decode_line(
             im,
             row["box"],
             row["count"],
             grid["step"],
             grid["origin"],
             job["mode"],
-            bg,
-            fg,
+            row.get("bg", job.get("bg", 255)),
+            row.get("fg", job.get("fg", 0)),
             bank,
-            layout,
+            layout_for(job, row),
             lm,
             k,
-            width_first=job.get("width_first"),
+            width_first=options,
         )
+
+    options = job.get("width_first")
+    trials = None
+    cached = {}
+    if isinstance(options, dict) and options.get("schedule") == "auto":
+        options, trials, cached = _schedule_probe(rows, options, decode)
+    results = []
+    for row in rows:
+        layout = layout_for(job, row)
+        bg = row.get("bg", job.get("bg", 255))
+        fg = row.get("fg", job.get("fg", 0))
+        candidates = cached.get(row["id"])
+        if candidates is None:
+            candidates = decode(row, options)
         symbols = []
         if color_font and candidates:
             from .emoji import suggest_symbols
@@ -492,8 +532,10 @@ def run_joint(path: Path, out: Path, *, k=3, corpus=None, legacy=None):
         lines=results,
         approximate=True,
     )
-    if job.get("width_first") is not None:
-        manifest["width_first"] = job["width_first"]
+    if options is not None:
+        manifest["width_first"] = options
+    if trials is not None:
+        manifest["schedule_probe"] = trials
     if color_font:
         manifest["emoji_font_sha256"] = digest(color_font)
     if lm:

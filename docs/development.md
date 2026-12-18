@@ -21,7 +21,8 @@ python scripts/check_dist.py dist/*
 | report.py、view.py | 独立 HTML 和单文件回环预览 |
 | renderer.py、joint.py | 小数字形、变宽排版和共享格子搜索 |
 | width_first.py | 单点图先估宽度，按排版解码 |
-| scripts/pipeline.py、scripts/masked_local.py | 组合运行与逐字校对 |
+| scripts/context_local.py | 稀疏采样的同图上下文复核和重复短语保护 |
+| scripts/pipeline.py、scripts/single_image.py、scripts/masked_local.py | 组合运行、单图路由与逐字校对 |
 | emoji.py、substitute.py、terms.py | 彩色字符、单字替换和专名检索 |
 | scripts/regression.py、scripts/rerank_local.py | 分组回测与可选的离线语言模型重排 |
 | links.py、initials.py、reflow.py、sentence.py | 词组补全、拼音首字母、重算字宽和整行复核 |
@@ -29,6 +30,8 @@ python scripts/check_dist.py dist/*
 | scripts/word_review.py | 对照整词提案和掩码模型查错 |
 | clues.py、ballot.py、consensus.py | 完整候选与词组、固定字位整句核对和混排投票 |
 | scripts/point_mixture.py、scripts/point_edges.py | 单点多配置与笔画边缘排序 |
+| constrained.py、scripts/constrained_local.py | 候选约束的本地模型解码与审计 |
+| coverage.py | 推理后检查候选覆盖与并列排名 |
 | evaluate.py | 模型输出校验、原文回测、门槛扫描 |
 
 新增后端时，保留按位置和字符索引的二维误差矩阵。有限误差越小越匹配，缺字或无观测返回正无穷。不读答案。入围门槛和排序权重分开记录。为新实验标明对照条件、样本出处、字体和渲染版本。

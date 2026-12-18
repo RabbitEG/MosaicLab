@@ -1,4 +1,6 @@
 include scripts/check_dist.py
+include scripts/context_local.py
+include scripts/single_image.py scripts/constrained_local.py
 include scripts/regression.py scripts/rerank_local.py
 include scripts/masked_local.py scripts/pipeline.py
 include scripts/point_mixture.py scripts/point_edges.py

@@ -97,6 +97,29 @@ class WidthFirst(unittest.TestCase):
         self.assertNotIn(("L", 2.0), group_keys(proj, False))
         self.assertTrue(np.isinf(transition_cost("S", "C")))
 
+    def test_optional_symbols_and_automatic_schedule_fallback(self):
+        text = "甲A.,?!/@“”…”"
+        proj = SimpleNamespace(
+            text=text,
+            valid=np.ones(len(text), dtype=bool),
+            widths=np.full(len(text), 2.0),
+            bank=SimpleNamespace(chars=text),
+        )
+        groups = group_keys(proj, True, True)
+        self.assertEqual(groups[("P", 2.0)], list(range(2, len(text))))
+        self.assertTrue(np.isfinite(transition_cost("L", ":", symbols=True)))
+        with patch("mosaiclab.schedule.schedule_paths", return_value=[]):
+            guesses = self.decode(
+                "甲A", options={"schedule": True, "latin": False, "fallback_latin": True}
+            )
+        self.assertIn("甲A", [c["text"] for c in guesses])
+        self.bank.chars = self.bank.chars.replace("A", "@")
+        guesses = self.decode("甲@", options={"symbols": True})
+        self.assertIn("甲@", [c["text"] for c in guesses])
+        for opt in ("symbols", "fallback_latin"):
+            with self.assertRaises(ValueError):
+                WidthOptions(**{opt: 1})
+
     def test_digits_and_mixed_are_recovered(self):
         for text in ["甲1", "甲12", "甲A", "1甲"]:
             with self.subTest(text=text):

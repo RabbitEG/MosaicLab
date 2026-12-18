@@ -122,7 +122,9 @@ def run_layout(a, root):
         a.job, path, table, prediction=latest / "prediction.json", sensitivity=a.sensitivity
     )
     job = read_json(a.job)
-    schedule = bool((job.get("width_first") or {}).get("schedule"))
+    schedule = (job.get("width_first") or {}).get("schedule", False)
+    if schedule == "auto":
+        schedule = read_json(path)["width_first"]["schedule"]
     if schedule:
         from mosaiclab.date_consistency import check_dates
 
@@ -161,7 +163,7 @@ def run_layout(a, root):
             "--context-check",
         )
         latest = a.out / "context"
-    if a.refine_notices:
+    if a.refine_notices and schedule:
         model_step(
             a,
             "notice_local.py",

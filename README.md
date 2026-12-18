@@ -22,6 +22,12 @@ mosaiclab view runs/demo/eval/comparison.html
 
 ## 运行一套完整流程
 
+已有一张配置好的截图时，也可用 [单张截图流程](docs/single_image.md) 自动选择处理分支并导出候选。先安装下方的 points 依赖，然后运行。
+
+```bash
+python scripts/single_image.py runs/first/job.json --out runs/single
+```
+
 准备好行框配置后，在源码根目录运行下列命令。示例使用联合搜索，需要先安装 FreeType 支持。详见 [完整流程与各步输出](docs/pipeline.md)。
 
 ```bash

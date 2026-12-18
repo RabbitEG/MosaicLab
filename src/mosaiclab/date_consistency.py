@@ -35,6 +35,22 @@ def _valid(month, day, year=None):
     return 1 <= year <= 9999 and day <= calendar.monthrange(year, month)[1]
 
 
+_CLOCK = re.compile(r"(?<![0-9])(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?![0-9])")
+
+
+def temporal_fields(text):
+    """Count distinct complete dates and clocks in one tentative line."""
+    fields = {("time", *map(int, m.group().split(":"))) for m in _CLOCK.finditer(text)}
+    for m in _DATE.finditer(text):
+        if not m.group("suffix") or (m.start() and text[m.start() - 1].isdigit()):
+            continue
+        year = int(m.group("year")) if m.group("year") else None
+        month, day = int(m.group("month")), int(m.group("day"))
+        if _valid(month, day, year):
+            fields.add(("date", year, month, day))
+    return len(fields)
+
+
 def _field_options(text, matrix, index, span, values):
     start, end = span
     old = text[start:end]

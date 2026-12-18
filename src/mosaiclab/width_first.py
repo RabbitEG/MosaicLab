@@ -7,7 +7,8 @@ The two passes are approximate and their costs differ from joint decoding.
 """
 
 import math
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
@@ -27,8 +28,12 @@ class WidthOptions:
     field_sigma: float = 0.095
     field_cap: float = 7.0
     field_prior: float = 1.2
+    symbols: bool = False
+    fallback_latin: bool = False
 
     def __post_init__(self):
+        if type(self.symbols) is not bool or type(self.fallback_latin) is not bool:
+            raise ValueError("symbols 和 fallback_latin 应为布尔值")
         if not 0 <= self.latin_tail <= 100:
             raise ValueError("latin_tail 应在 [0, 100] 内")
         if type(self.schedule) is not bool or (self.schedule and self.latin):
@@ -47,7 +52,7 @@ class WidthOptions:
             raise ValueError("column_cap 应在 (0, 100] 内")
 
 
-def group_keys(proj, latin):
+def group_keys(proj, latin, symbols=False):
     """Keep widths separate, even for two letters of the same script."""
     groups = {}
     for i, char in enumerate(proj.text):
@@ -62,13 +67,15 @@ def group_keys(proj, latin):
             key = char
         elif latin and category == 3 and i < len(proj.bank.chars):
             key = "L"
+        elif symbols and unicodedata.category(char)[0] in ("P", "S"):
+            key = "P"
         else:
             continue
         groups.setdefault((key, float(proj.widths[i])), []).append(i)
     return groups
 
 
-def transition_cost(previous, current, latin_tail=4.1):
+def transition_cost(previous, current, latin_tail=4.1, symbols=False):
     """Weak priors for Chinese prose with optional numeric fields and abbreviations."""
     digit = previous == "D"
     if previous == "S":
@@ -83,6 +90,8 @@ def transition_cost(previous, current, latin_tail=4.1):
         return 0.73 if digit else 2.8
     if current == "G":
         return 6.0 if previous == "C" else math.inf
+    if current == "P" or (symbols and not digit and current in "-–:"):
+        return 5.0 if previous in ("L", "LL", "P", "D") else 9.0
     if not digit:
         return math.inf
     return 4.0 if current == ":" else 4.2
@@ -98,7 +107,7 @@ class WidthSearch:
     def __init__(self, proj, options, lm):
         self.proj, self.options, self.lm = proj, options, lm
         self.cfg = proj.cfg
-        groups = group_keys(proj, options.latin)
+        groups = group_keys(proj, options.latin, options.symbols)
         self.members = [np.asarray(v, dtype=int) for v in groups.values()]
         self.ending = [
             np.array([i for i in m if proj.text[i] in "。？！；：，、）】》"], dtype=int)
@@ -107,12 +116,19 @@ class WidthSearch:
         self.widths = np.array([w for _, w in groups])
         self.tags = [t for t, _ in groups]
         self.penalties = {
-            prev: np.array([transition_cost(prev, t, options.latin_tail) for t in self.tags])
-            for prev in ("C", "D", "L", "LL", "S")
+            prev: np.array(
+                [transition_cost(prev, t, options.latin_tail, options.symbols) for t in self.tags]
+            )
+            for prev in ("C", "D", "L", "LL", "S", "P")
         }
         self.start_log = np.zeros(len(proj.text))
         if lm is not None:
             self.start_log = lm.transition(np.array([-1]), proj.ids)[0].clip(-12, -3)
+        self.rarity = (
+            self.cfg.frequency_weight * lm.rarity()
+            if self.cfg.frequency_weight and lm is not None
+            else None
+        )
         self.log_prior = np.zeros(len(proj.text))
         self.group_idx = np.zeros(len(proj.text), dtype=int)
         self.flat = np.array([], dtype=int)
@@ -123,6 +139,8 @@ class WidthSearch:
         for g, members in enumerate(self.members):
             self.group_idx[members] = g
             values = self.start_log[members] * (0.36 if self.tags[g] == "C" else 0.0)
+            if self.rarity is not None:
+                values -= self.rarity[proj.ids[members]]
             self.log_prior[members] = values - np.log(np.exp(values).sum())
         self.local = lru_cache(maxsize=4096)(self._local)
 
@@ -166,6 +184,8 @@ class WidthSearch:
                 for g in np.flatnonzero(use):
                     tag = self.tags[g]
                     state = "S" if tag in "-–:" else "D" if tag == "G" else tag
+                    if state == "S" and self.options.symbols and (prev != "D" or not left):
+                        state = "P"
                     # Distinguish a run from a single letter only when its
                     # continuation cost differs, preserving legacy pruning.
                     if tag == "L" and prev in ("L", "LL") and self.options.latin_tail != 4.1:
@@ -211,6 +231,8 @@ class WidthSearch:
                 costs = values[:, None] + self.cfg.lm_weight * np.minimum(loss, fallback)
                 scores[block] = costs.min(0)
                 parents[block] = costs.argmin(0)
+        if use_lm and self.rarity is not None:
+            scores = scores + self.rarity[ids]
         return scores, parents
 
     def recover(self, path):
@@ -252,6 +274,10 @@ def width_paths(proj, options, start, end, count, lm, k):
             scheduled = schedule_paths(engine, start, end, count, k)
             if scheduled:
                 return scheduled
+            if options.fallback_latin:
+                # Auto-detection found dates elsewhere. This line has no field pattern.
+                fallback = replace(options, schedule=False, latin=True, fallback_latin=False)
+                return width_paths(proj, fallback, start, end, count, lm, k)
         for i, offset in enumerate(proj.cfg.offsets):
             penalty = options.offset_penalty if i else 0
             paths = engine.paths(start + offset, end, count)

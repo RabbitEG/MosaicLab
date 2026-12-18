@@ -12,7 +12,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from mosaiclab.bitmap import bitmap_pixels
 from mosaiclab.workflow import alphabet, digest, fresh, load_evidence, read_json, resolve
+
+MATRIX_ELEMENT_LIMIT = 30_000_000
 
 
 def _freetype():
@@ -48,6 +51,50 @@ def mix_scores(losses):
     if losses.ndim < 1 or not len(losses):
         raise ValueError("at least one configuration required")
     return -logsumexp(-losses, axis=0) + math.log(len(losses))
+
+
+def adaptive_weights(support, prior, support_factor=0.35):
+    """Return normalized configuration log weights for each held-out line."""
+    weights_by_line = []
+    for i in range(len(support)):
+        weights = prior.copy()
+        if support_factor:
+            for j, evidence in enumerate(support):
+                if i != j:
+                    weights += support_factor * evidence
+        if not np.isfinite(weights).any():
+            weights = prior.copy()
+        weights -= logsumexp(weights, axis=0)
+        weights_by_line.append(weights)
+    return weights_by_line
+
+
+def adaptive_scores(all_lines, log_prior, support_factor=0.35):
+    """Mix each line using configuration support from the other lines only.
+
+    Each input has shape (configurations, positions, characters). A position
+    with no supported character in any configuration contributes no support.
+    """
+    prior = np.asarray(log_prior, dtype=float)
+    if prior.ndim != 1 or not len(prior) or not np.isfinite(prior).all():
+        raise ValueError("configuration priors must be finite and nonempty")
+    if not math.isfinite(support_factor) or support_factor < 0:
+        raise ValueError("support factor must be finite and nonnegative")
+    lines = [np.asarray(line) for line in all_lines]
+    support = []
+    for line in lines:
+        if line.ndim != 3 or line.shape[0] != len(prior) or not line.shape[2]:
+            raise ValueError("invalid configuration loss shape")
+        if np.isnan(line).any() or np.isneginf(line).any() or (line < 0).any():
+            raise ValueError("losses must be nonnegative or positive infinity")
+        observed = np.isfinite(line).any(axis=(0, 2))
+        mass = logsumexp(-line[:, observed, :], axis=2) - math.log(line.shape[2])
+        support.append(mass.sum(axis=1))
+    result = []
+    for line, weights in zip(lines, adaptive_weights(support, prior, support_factor), strict=True):
+        scores = -logsumexp(weights[:, None, None] - line, axis=0)
+        result.append(np.maximum(scores, 0).astype(np.float32))
+    return result
 
 
 def validate(jobpath, run):
@@ -153,10 +200,7 @@ def atlas_for(face, chars, size, hint, xs, ys):
         glyph, bmp = face.glyph, face.glyph.bitmap
         if not bmp.rows or not bmp.width:
             continue
-        pix = np.asarray(bmp.buffer, np.uint8).reshape(bmp.rows, abs(bmp.pitch))
-        if bmp.pitch < 0:
-            pix = pix[::-1]
-        pix = pix[:, : bmp.width]
+        pix = bitmap_pixels(bmp)
         gx, gy = glyph.bitmap_left, -glyph.bitmap_top
         x1, x2 = max(gx, xmin), min(gx + bmp.width, xmax + 1)
         y1, y2 = max(gy, ymin), min(gy + bmp.rows, ymax + 1)
@@ -188,6 +232,7 @@ def compute(
     sizes=(-1.0, 0.0, 1.0),
     shifts=((0.0, 0.0), (-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5)),
     hints=("none", "light"),
+    adapt=False,
 ):
     chars = meta["charset"]
     slots = [geometry(line, image) for line in meta["lines"]]
@@ -196,6 +241,9 @@ def compute(
         return [np.full((len(row), len(chars)), np.inf) for row in slots]
     if not sizes or not hints or not shifts or any(h not in ("none", "light") for h in hints):
         raise ValueError("invalid configuration list")
+    gammas = (1.0, 0.8, 1.3) if adapt else (1.0,)
+    config_count = len(sizes) * len(hints) * len(shifts) * len(gammas)
+    streaming = config_count * sum(len(row) for row in slots) * len(chars) > MATRIX_ELEMENT_LIMIT
     dxmax = max(abs(dx) for dx, _ in shifts)
     dymax = max(abs(dy) for _, dy in shifts)
     xs = np.concatenate([x for x, _ in nonempty])
@@ -203,26 +251,72 @@ def compute(
     xs = np.r_[xs.min() - dxmax, xs.max() + dxmax]
     ys = np.r_[ys.min() - dymax, ys.max() + dymax]
     face = _freetype().Face(str(font), index=meta.get("font_index", 0))
-    # Each distinct size/hint is rendered once, shared by all lines.
-    all_lines = [[] for _ in slots]
-    for offset in sizes:
-        for hint in hints:
-            atlases = {}
-            for size in {float(line["size"]) + offset for line in meta["lines"]}:
-                atlases[size] = atlas_for(face, chars, size, hint, xs, ys)
-            for dx, dy in shifts:
-                for index, (line, row) in enumerate(zip(meta["lines"], slots, strict=True)):
-                    atlas, supported, xmin, ymin = atlases[float(line["size"]) + offset]
-                    matrix = np.full((len(row), len(chars)), np.inf, dtype=np.float32)
-                    for j, (x, y, obs) in enumerate(row):
-                        if not len(obs):
-                            continue
-                        predicted = sample_atlas(atlas, x, y, dx, dy, xmin, ymin)
-                        loss = point_loss(predicted, obs[None, :], scale, contamination)
-                        loss[~supported] = np.inf
-                        matrix[j] = loss
-                    all_lines[index].append(matrix)
-    return [mix_scores(np.stack(scores)).astype(np.float32) for scores in all_lines]
+
+    def configurations():
+        # Each distinct size/hint is rendered once per pass, shared by all lines.
+        for offset in sizes:
+            for hint in hints:
+                atlases = {}
+                for size in {float(line["size"]) + offset for line in meta["lines"]}:
+                    atlases[size] = atlas_for(face, chars, size, hint, xs, ys)
+                for dx, dy in shifts:
+                    matrices = [
+                        [np.full((len(row), len(chars)), np.inf, dtype=np.float32) for row in slots]
+                        for _ in gammas
+                    ]
+                    for index, (line, row) in enumerate(zip(meta["lines"], slots, strict=True)):
+                        atlas, supported, xmin, ymin = atlases[float(line["size"]) + offset]
+                        for j, (x, y, obs) in enumerate(row):
+                            if not len(obs):
+                                continue
+                            predicted = sample_atlas(atlas, x, y, dx, dy, xmin, ymin)
+                            for k, gamma in enumerate(gammas):
+                                adjusted = (
+                                    predicted if gamma == 1 else 255 * (predicted / 255) ** gamma
+                                )
+                                loss = point_loss(adjusted, obs[None, :], scale, contamination)
+                                loss[~supported] = np.inf
+                                matrices[k][index][j] = loss
+                    for gamma, group in zip(gammas, matrices, strict=True):
+                        prior = -0.5 * (
+                            offset**2 + float(dx != 0 or dy != 0) + (math.log(gamma) / 0.26) ** 2
+                        )
+                        yield prior, group
+
+    if not streaming:
+        all_lines = [[] for _ in slots]
+        priors = []
+        for prior, group in configurations():
+            priors.append(prior)
+            for scores, matrix in zip(all_lines, group, strict=True):
+                scores.append(matrix)
+        if adapt:
+            return adaptive_scores([np.stack(scores) for scores in all_lines], priors)
+        return [
+            np.maximum(mix_scores(np.stack(scores)), 0).astype(np.float32) for scores in all_lines
+        ]
+
+    weights = None
+    if adapt:
+        priors = []
+        masses = [[] for _ in slots]
+        for prior, group in configurations():
+            priors.append(prior)
+            for line_masses, matrix in zip(masses, group, strict=True):
+                line_masses.append(logsumexp(-matrix, axis=1) - math.log(len(chars)))
+        support = []
+        for line_masses in masses:
+            mass = np.stack(line_masses)
+            observed = np.isfinite(mass).any(axis=0)
+            support.append(mass[:, observed].sum(axis=1))
+        weights = adaptive_weights(support, np.asarray(priors, dtype=float))
+
+    accumulators = [np.full((len(row), len(chars)), -np.inf) for row in slots]
+    for config, (_, group) in enumerate(configurations()):
+        for i, matrix in enumerate(group):
+            log_weight = weights[i][config] if adapt else -math.log(config_count)
+            accumulators[i] = np.logaddexp(accumulators[i], log_weight - matrix)
+    return [np.maximum(-value, 0).astype(np.float32) for value in accumulators]
 
 
 def main(argv=None):
@@ -233,13 +327,20 @@ def main(argv=None):
     p.add_argument("--gray-scale", type=float, default=32.0)
     p.add_argument("--contamination", type=float, default=0.03)
     p.add_argument("--size-offsets", type=float, nargs="+", default=[-1.0, 0.0, 1.0])
+    p.add_argument("--adapt", action="store_true", help="weight configurations using other lines")
     args = p.parse_args(argv)
     point_loss([0], [0], args.gray_scale, args.contamination)
     job, meta, image_path, font = validate(args.job, args.run)
     with Image.open(image_path) as im:
         green = np.asarray(im.convert("RGB"))[:, :, 1]
     scores = compute(
-        meta, green, font, args.gray_scale, args.contamination, sizes=tuple(args.size_offsets)
+        meta,
+        green,
+        font,
+        args.gray_scale,
+        args.contamination,
+        sizes=tuple(args.size_offsets),
+        adapt=args.adapt,
     )
     chars = meta["charset"]
     examples = []
@@ -262,6 +363,9 @@ def main(argv=None):
         "line_ids": [line["id"] for line in meta["lines"]],
         "gray_scale": args.gray_scale,
         "contamination": args.contamination,
+        "adapt": args.adapt,
+        "support_factor": 0.35 if args.adapt else None,
+        "intensity_gammas": [1.0, 0.8, 1.3] if args.adapt else [1.0],
         "size_offsets": args.size_offsets,
         "hints": ["none", "light"],
         "shifts": [[0, 0], [-0.5, 0], [0.5, 0], [0, -0.5], [0, 0.5]],

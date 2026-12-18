@@ -171,6 +171,25 @@ class Pipeline(unittest.TestCase):
         )
         self.assertIn(self.out / "masked/prediction.json", step.call_args_list[-1].args)
 
+    def test_auto_schedule_uses_decision_in_manifest(self):
+        write_json(self.job, {"mode": "point", "width_first": {"schedule": "auto"}})
+        a = pipeline.options(self.args + ["--refine-notices", "--bert", str(self.base)])
+        joint = self.out / "joint"
+        joint.mkdir(parents=True)
+        for selected in (True, False):
+            write_json(joint / "joint.json", {"width_first": {"schedule": selected}})
+            with (
+                patch.object(pipeline, "run_joint"),
+                patch.object(pipeline, "run_substitute"),
+                patch.object(pipeline, "model_step") as step,
+                patch("mosaiclab.date_consistency.check_dates") as dates,
+            ):
+                latest = pipeline.run_layout(a, joint)
+            self.assertEqual(dates.called, selected)
+            self.assertEqual(latest.name, "refined" if selected else "masked")
+            self.assertEqual("--notices" in step.call_args_list[0].args, selected)
+            self.assertEqual(step.call_count, 2 if selected else 1)
+
     def test_mean_context_check_uses_previous_output(self):
         write_json(self.job, {"mode": "mean"})
         flags = ["--context-check"]

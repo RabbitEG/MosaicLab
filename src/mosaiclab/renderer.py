@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .bitmap import bitmap_pixels
+
 
 @dataclass(frozen=True)
 class GlyphAtlas:
@@ -109,8 +111,7 @@ def render_freetype(font, size, chars, index=0, padding=2, hint="none", phase=0.
         face.load_char(ch, flags)
         bitmap = face.glyph.bitmap
         if bitmap.width and bitmap.rows:
-            a = np.asarray(bitmap.buffer, dtype=np.float32).reshape(bitmap.rows, bitmap.pitch)
-            a = a[:, : bitmap.width] / 255.0
+            a = bitmap_pixels(bitmap).astype(np.float32) / 255.0
         else:
             a = np.zeros((0, 0), dtype=np.float32)
         rows.append((face.glyph.bitmap_left, -face.glyph.bitmap_top, a))
