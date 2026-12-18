@@ -43,6 +43,8 @@ python scripts/pipeline.py runs/first/job.json --out runs/reading --sensitivity 
 
 没有话题线索时，可在单图流程后使用[多套排版和逐字复核](docs/layouts.md)。每条排版分别保留所有过线字，支持本地模型自动切换排版、隐藏首选后独立推断、检查整句能否沿同一条路径拼出。
 
+相邻几个字一起错时，可用[连续片段复核](docs/spans.md)。程序在同一张图的逐位候选中尝试整段替换，结合两个本地模型和图像代价筛选，保留每轮改动与备选。无需提供话题或额外模型回复。
+
 用 [逐位字表与整句复核](docs/clues.md) 导出完整的过线字表、按位置排列的词和给模型阅读的摘要。对于上面的混排任务，可以直接运行以下命令。固定字位任务将 substitute 换成 fixed。
 
 ```bash

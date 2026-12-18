@@ -40,7 +40,7 @@ python scripts/layout_review.py runs/layouts runs/rechecked/prediction.json \
 
 程序再按各字真实字宽从行首重绘，检查积累的横坐标偏移是否超过容差。它用同图之前最多 90 个字符作上下文，比较完整行和行尾换行的语言模型分数。从语言分增益中扣掉原搜索代价、整行像素误差、行宽误差各自增加的部分。净增益达到 4 才允许切换。以上参数是开发样本上的经验选择。可用 `--limit`、`--max-cost`、`--context-chars` 和 `--margin` 调整。
 
-`prediction.json` 给出新预测，`review.json` 记录原句、待评分的方案、排版号、得分、上下文和输入哈希。自动流程到这里就能结束。
+`prediction.json` 给出新预测，`review.json` 记录原句、待评分的方案、排版号、得分、上下文和输入哈希。可以在这里结束，也可以接着运行[连续片段复核](spans.md)。如果采用新预测，下一步导出卡片时将 `runs/switched/prediction.json` 换成 `runs/spans/prediction.json`。
 
 ## 3. 可选的独立模型复核
 

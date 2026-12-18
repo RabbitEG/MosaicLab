@@ -31,6 +31,8 @@ python scripts/context_local.py runs/single --model private/bert-base-chinese \
 
 `--phase-weight` 为新代价的比重，取值 0 至 1。指定 `--phase` 时默认 1，取 0 可对照重复运行旧方法的效果。示例的 0.75 是在已知样本上挑选的实验值。省略两个选项即可复现旧版单轮复核。检查 `prediction.json` 和 `audit.json`，后者记录第一轮预测、两轮编辑和参数。
 
+可接着运行[连续片段复核](spans.md)，它只允许从相位短表中选字。若采用新预测，导出卡片时将 `runs/rechecked/prediction.json` 换成 `runs/spans/prediction.json`。
+
 ## 3. 可选的独立读表
 
 ```bash
