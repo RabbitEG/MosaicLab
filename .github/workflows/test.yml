@@ -10,6 +10,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Ensure the colour glyph tests have Noto Color Emoji
+        run: |
+          if [ ! -f /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-noto-color-emoji
+          fi
       - run: python -m pip install -e '.[points]' build
       - run: python -m unittest discover -s tests -v
       - run: python -m mosaiclab demo --out runs/ci

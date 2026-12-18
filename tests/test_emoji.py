@@ -7,6 +7,8 @@ from PIL import Image
 from mosaiclab.emoji import find_color_spans, glyphs, match_emoji
 
 FONT = Path("/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf")
+if not FONT.is_file():
+    FONT = Path("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf")
 
 
 @unittest.skipUnless(FONT.is_file(), "requires a colour emoji font")
