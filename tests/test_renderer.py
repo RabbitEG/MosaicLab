@@ -1,16 +1,16 @@
 import unittest
-from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from mosaiclab.demo import dejavu_font
 from mosaiclab.renderer import render_glyphs
 
 
 class RenderGlyphsTests(unittest.TestCase):
     def setUp(self):
-        self.font = Path("/usr/share/fonts/dejavu/DejaVuSans.ttf")
-        if not self.font.is_file():
+        self.font = dejavu_font()
+        if self.font is None:
             self.skipTest("DejaVu Sans is unavailable")
 
     def test_baseline_advance_and_bearings(self):
@@ -50,8 +50,8 @@ class FreeTypeTests(unittest.TestCase):
             from mosaiclab.renderer import render_freetype
         except ImportError:
             self.skipTest("freetype-py is unavailable")
-        font = Path("/usr/share/fonts/dejavu/DejaVuSans.ttf")
-        if not font.is_file():
+        font = dejavu_font()
+        if font is None:
             self.skipTest("DejaVu Sans is unavailable")
         a = render_freetype(font, 27.5, "Aj ", phase=0.0)
         b = render_freetype(font, 27.5, "Aj ", phase=0.5)

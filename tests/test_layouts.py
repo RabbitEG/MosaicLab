@@ -11,6 +11,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
+from mosaiclab.demo import dejavu_font
 from mosaiclab.joint import FontBank, Layout, layout_for, run_joint
 from mosaiclab.layouts import load, measure
 from mosaiclab.substitute import replacements
@@ -129,8 +130,8 @@ class LayoutMeasurements(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("freetype"), "requires FreeType")
     def test_cli_real_replacements(self):
-        font = Path("/usr/share/fonts/dejavu/DejaVuSans.ttf")
-        if not font.exists():
+        font = dejavu_font()
+        if font is None:
             self.skipTest("requires DejaVu Sans")
         self.job["font"] = str(font)
         self.job["lines"] = self.job["lines"][:1]

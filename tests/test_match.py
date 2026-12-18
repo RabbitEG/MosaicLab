@@ -1,12 +1,12 @@
 import unittest
-from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from mosaiclab.demo import dejavu_font
 from mosaiclab.match import match
 
-FONT = Path("/usr/share/fonts/dejavu/DejaVuSans.ttf")
+FONT = dejavu_font()
 
 
 def source():
@@ -40,7 +40,7 @@ def mosaic(image, step, origin, point):
     return Image.fromarray(out)
 
 
-@unittest.skipUnless(FONT.exists(), "DejaVu Sans is needed for these synthetic tests")
+@unittest.skipUnless(FONT is not None, "DejaVu Sans is needed for these synthetic tests")
 class MatchTest(unittest.TestCase):
     def arguments(self, mode="mean"):
         return dict(

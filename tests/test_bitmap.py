@@ -1,12 +1,12 @@
 import ctypes
 import types
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
 from mosaiclab.bitmap import bitmap_pixels
+from mosaiclab.demo import dejavu_font
 from mosaiclab.renderer import render_freetype
 
 
@@ -27,8 +27,8 @@ class BitmapTests(unittest.TestCase):
             import freetype
         except ImportError:
             self.skipTest("freetype-py is unavailable")
-        font = Path("/usr/share/fonts/dejavu/DejaVuSans.ttf")
-        if not font.is_file():
+        font = dejavu_font()
+        if font is None:
             self.skipTest("DejaVu Sans is unavailable")
         face = freetype.Face(str(font))
         snapshots = []

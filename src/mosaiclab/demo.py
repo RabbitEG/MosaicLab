@@ -11,19 +11,28 @@ from .evaluate import evaluate
 from .workflow import export, find_grid, fresh, measure, rank, write_json
 
 
+def dejavu_font(*, mono=False):
+    """Locate the same DejaVu face on common Linux distributions."""
+    name = "DejaVuSansMono.ttf" if mono else "DejaVuSans.ttf"
+    for base in ("/usr/share/fonts/dejavu", "/usr/share/fonts/truetype/dejavu"):
+        path = Path(base) / name
+        if path.is_file():
+            return path
+    return None
+
+
 def demo_font():
     choices = [
         ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 2),
         ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
         ("C:/Windows/Fonts/msyh.ttc", 0),
         ("/System/Library/Fonts/PingFang.ttc", 0),
-        ("/usr/share/fonts/dejavu/DejaVuSansMono.ttf", 0),
-        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0),
+        (dejavu_font(mono=True), 0),
         ("/System/Library/Fonts/Menlo.ttc", 0),
         ("C:/Windows/Fonts/consola.ttf", 0),
     ]
     for path, index in choices:
-        if Path(path).is_file():
+        if path is not None and Path(path).is_file():
             return Path(path), index
     raise ValueError("未发现演示字体，请用 --font 指定本地 TTF 或 TTC 文件")
 

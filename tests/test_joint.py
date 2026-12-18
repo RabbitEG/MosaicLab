@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
+from mosaiclab.demo import dejavu_font
 from mosaiclab.joint import Layout, _prune, decode_line, run_joint
 from mosaiclab.renderer import GlyphAtlas
 from mosaiclab.substitute import replacements, run_substitute, select_path
@@ -173,8 +174,8 @@ class Joint(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("freetype"), "requires FreeType")
     def test_end_to_end_no_transcript(self):
-        font = Path("/usr/share/fonts/dejavu/DejaVuSans.ttf")
-        if not font.exists():
+        font = dejavu_font()
+        if font is None:
             self.skipTest("requires DejaVu Sans")
         with tempfile.TemporaryDirectory() as folder:
             d = Path(folder)

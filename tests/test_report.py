@@ -6,6 +6,10 @@ from pathlib import Path
 
 from mosaiclab.report import render_report
 
+BROWSER = (
+    shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+)
+
 
 def make_results():
     return {
@@ -68,7 +72,7 @@ class ReportTest(unittest.TestCase):
         case["lines"] = []
         self.assertIn('"lines":[]', render_report(case))
 
-    @unittest.skipUnless(shutil.which("chromium-browser"), "Chromium unavailable")
+    @unittest.skipUnless(BROWSER, "Chrome or Chromium unavailable")
     def test_browser_interactions(self):
         html = render_report(make_results(), {"test": "我好"})
         test = """<script>
@@ -92,8 +96,10 @@ class ReportTest(unittest.TestCase):
             path.write_text(html.replace("</body>", test + "</body>"), encoding="utf-8")
             result = subprocess.run(
                 [
-                    "chromium-browser",
+                    BROWSER,
                     "--headless",
+                    "--no-first-run",
+                    "--disable-background-networking",
                     "--no-sandbox",
                     "--disable-gpu",
                     "--disable-dev-shm-usage",
