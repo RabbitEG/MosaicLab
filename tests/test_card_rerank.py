@@ -118,6 +118,22 @@ class RankTests(unittest.TestCase):
         self.assertEqual(rank(self.items, [10.0, 15.0, 11.0], margin=4.01)[0], "甲")
         self.assertNotIn("gain", self.items[0])
 
+    def test_edit_guard_requires_gain_and_separation(self):
+        items = [dict(self.items[0], text=text) for text in ("AB", "CD", "CB")]
+        for values, expected in [
+            ([0, 7, 1], "AB"),
+            ([0, 8, 5], "AB"),
+            ([0, 8, 4], "CD"),
+            ([0, 0, 4], "CB"),
+        ]:
+            winner, records = rank(items, values, guard_edits=True)
+            self.assertEqual(winner, expected)
+            best = max(records, key=lambda x: x["gain"])
+            self.assertEqual(best["runner_gap"], max(values) - sorted(values)[1])
+            self.assertEqual(best["changes"], 1 if best["text"] == "CB" else 2)
+        self.assertEqual(rank(items, [0, 1, 1], 0, guard_edits=True)[0], "AB")
+        self.assertEqual(rank(items[:1], [0], guard_edits=True)[0], "AB")
+
     def test_cannot_compare_independent_visual_minima(self):
         self.items[1]["path"] = 2
         with self.assertRaisesRegex(ValueError, "share a layout"):
@@ -152,6 +168,23 @@ class RunTests(unittest.TestCase):
         self.assertAlmostEqual(item["visual"], 3 * math.log(4))
         data["paths"][0]["slots"][0] = ["甲", [0]]
         self.assertIsNone(describe(data, ["丙乙"], "丙乙"))
+
+    def test_clipped_baseline_is_audited_and_skips_scoring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cards.json").write_text("cards")
+            files = [root / f"reply{i}.json" for i in range(3)]
+            for file in files:
+                file.write_text(file.name)
+            cards = {"row": card("AA", [(1, 0, [("B", [0]), ("A", [0])])])}
+            scorer = Mock()
+            with patch("mosaiclab.card_rerank.inputs", return_value=(cards, [{"row": "BA"}] * 3)):
+                with self.assertWarnsRegex(UserWarning, "outside the available"):
+                    result = run(root, files, root / "out", scorer, guard_edits=True)
+            scorer.assert_not_called()
+            self.assertEqual(result, {"row": "AA"})
+            audit = json.loads((root / "out/review.json").read_text(encoding="utf-8"))
+            self.assertEqual(audit["lines"]["row"]["skipped"], "baseline_outside_paths")
 
     def test_run_uses_original_image_context_and_writes_audit(self):
         with tempfile.TemporaryDirectory() as tmp:

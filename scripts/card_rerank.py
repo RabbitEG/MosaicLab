@@ -19,10 +19,20 @@ def main(argv=None):
     parser.add_argument("--threads", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=6)
     parser.add_argument("--margin", type=float, default=4.0)
+    parser.add_argument(
+        "--guard-edits", action="store_true", help="要求每字平均增益和领先第二名的分差都达标"
+    )
     args = parser.parse_args(argv)
     if not args.model.is_dir() or args.threads < 1 or args.batch_size < 1:
         parser.error("需要本地模型目录，线程数和批量须为正数")
-    run(args.folder, args.reply, args.out, local_scorer(args), margin=args.margin)
+    run(
+        args.folder,
+        args.reply,
+        args.out,
+        local_scorer(args),
+        margin=args.margin,
+        guard_edits=args.guard_edits,
+    )
 
 
 if __name__ == "__main__":

@@ -39,6 +39,8 @@ python scripts/pipeline.py runs/first/job.json --out runs/reading --sensitivity 
 
 ### 把字表交给模型，再检查它的答案
 
+对于已经标好取样点的黑字白底短句，可以做[亚像素复核](docs/phase.md)。每格保存全字表代价，另列高排名候选和相邻字搭配。
+
 没有话题线索时，可在单图流程后使用[多套排版和逐字复核](docs/layouts.md)。每条排版分别保留所有过线字，支持本地模型自动切换排版、隐藏首选后独立推断、检查整句能否沿同一条路径拼出。
 
 用 [逐位字表与整句复核](docs/clues.md) 导出完整的过线字表、按位置排列的词和给模型阅读的摘要。对于上面的混排任务，可以直接运行以下命令。固定字位任务将 substitute 换成 fixed。

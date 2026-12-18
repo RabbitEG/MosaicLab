@@ -1,6 +1,7 @@
 """Score admissible edits from independent readings of the same candidate table."""
 
 import math
+import warnings
 from pathlib import Path
 
 from .card_vote import combine, inputs
@@ -61,7 +62,7 @@ def describe(card, proposals, text):
     return None
 
 
-def rank(items, scores, margin=4.0):
+def rank(items, scores, margin=4.0, *, guard_edits=False):
     if not items or len(items) != len(scores) or not all(math.isfinite(x) for x in scores):
         raise ValueError("invalid local model scores")
     if not math.isfinite(margin) or margin < 0:
@@ -77,10 +78,18 @@ def rank(items, scores, margin=4.0):
             raise ValueError("non-finite gain")
         results.append(dict(**item, language_delta=delta, gain=gain))
     winner = max(results, key=lambda x: x["gain"])
+    if guard_edits and winner is not results[0]:
+        # Every edited position needs evidence and close competitors count against a rewrite.
+        changes = sum(a != b for a, b in zip(winner["text"], base["text"], strict=True))
+        runner = max(item["gain"] for item in results if item is not winner)
+        gap = winner["gain"] - runner
+        winner.update(changes=changes, runner_gap=gap)
+        if winner["gain"] < margin * changes or gap < margin or gap == 0:
+            return base["text"], results
     return (winner if winner["gain"] >= margin else base)["text"], results
 
 
-def run(folder, files, out, score_batches, *, margin=4.0):
+def run(folder, files, out, score_batches, *, margin=4.0, guard_edits=False):
     """Compare three reviewers with the same starting text and one frozen image context."""
     folder, out = Path(folder), Path(out)
     files = [Path(f) for f in files]
@@ -106,6 +115,12 @@ def run(folder, files, out, score_batches, *, margin=4.0):
             else:
                 items = []
         rows[key] = dict(original=original, items=items)
+        if not any(possible(card, original)):
+            rows[key]["skipped"] = "baseline_outside_paths"
+            warnings.warn(
+                f"row {key!r}: baseline is outside the available candidates, keeping it unchanged",
+                stacklevel=2,
+            )
         history += original + ("\n" if len(original) < 32 else "")
     scores, model = score_batches(batches) if batches else ([], None)
     if len(scores) != len(batches):
@@ -115,7 +130,9 @@ def run(folder, files, out, score_batches, *, margin=4.0):
     for key, row in rows.items():
         selected = row["original"]
         if row["items"]:
-            selected, row["items"] = rank(row["items"], next(iterator), margin)
+            selected, row["items"] = rank(
+                row["items"], next(iterator), margin, guard_edits=guard_edits
+            )
         row["selected"] = pred[key] = selected
     fresh(out)
     write_json(out / "prediction.json", pred)
@@ -126,6 +143,7 @@ def run(folder, files, out, score_batches, *, margin=4.0):
             reply_sha256=[digest(f) for f in files],
             lines=rows,
             margin=margin,
+            guard_edits=guard_edits,
             model=model,
             prediction_sha256=digest(out / "prediction.json"),
         ),

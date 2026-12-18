@@ -248,19 +248,28 @@ def propose(model, vocab, prepared, *, schedule, samples):
     return history
 
 
-def review(folder, out, model_path, *, threads=4, bf16=False, review_limit=None):
-    if threads < 1:
-        raise ValueError("threads must be positive")
-    rows, chars, matrices, pred, schedule, samples, hashes = load_inputs(folder)
-    vocab = read_vocab(model_path / "vocab.txt")
-    prepared = prepare(rows, chars, matrices, pred, schedule, samples, vocab, review_limit)
-    model = load_model(model_path, threads)
-    if model.config.vocab_size != len(vocab):
-        raise ValueError("model vocabulary size mismatch")
-    if bf16:
-        model = model.bfloat16()
+def phase_inputs(folder, hashes, rows, chars):
+    """Accept only a phase table computed from precisely these single-image inputs."""
+    info = read_json(folder / "clues.json")
+    if info.get("mode") != "phase" or info.get("inputs", {}).get("source") != hashes:
+        raise ValueError("phase table comes from different inputs")
+    if info.get("scores_sha256") != digest(folder / "scores.npz"):
+        raise ValueError("phase score hash mismatch")
+    updated, alphabet, matrices = load_clues(folder)
+    if (
+        chars != alphabet
+        or [(r["id"], len(r["slots"])) for r in updated]
+        != [(r["id"], len(r["slots"])) for r in rows]
+        or any(not np.isfinite(m).all() for m in matrices)
+    ):
+        raise ValueError("incompatible phase scores")
+    return matrices
+
+
+def one_pass(model, vocab, rows, chars, matrices, pred, schedule, samples, review_limit):
     import torch
 
+    prepared = prepare(rows, chars, matrices, pred, schedule, samples, vocab, review_limit)
     with torch.inference_mode():
         history = propose(model, vocab, prepared, schedule=schedule, samples=samples)
     text, changes = consensus(history, prepared[0])
@@ -281,13 +290,71 @@ def review(folder, out, model_path, *, threads=4, bf16=False, review_limit=None)
                     in_table=letter in row["slots"][pos]["chars"],
                 )
         start = stop
+    return result, dict(changes=changes, protected=protected, rounds=len(history))
+
+
+def blend_phase(original, extra, weight):
+    """Interpolate dense alignment scores before applying the original eligibility mask."""
+    if isinstance(weight, bool) or not math.isfinite(weight) or not 0 <= weight <= 1:
+        raise ValueError("phase weight must lie in [0, 1]")
+    if weight == 1:
+        return extra
+    if weight == 0:
+        return original
+    return [(1 - weight) * a + weight * b for a, b in zip(original, extra, strict=True)]
+
+
+def review(
+    folder,
+    out,
+    model_path,
+    *,
+    threads=4,
+    bf16=False,
+    review_limit=None,
+    phase=None,
+    phase_weight=None,
+):
+    if threads < 1:
+        raise ValueError("threads must be positive")
+    rows, chars, matrices, pred, schedule, samples, hashes = load_inputs(folder)
+    extra = None
+    if phase is None and phase_weight is not None:
+        raise ValueError("--phase-weight requires --phase")
+    if phase is not None:
+        if not samples:
+            raise ValueError("phase requires a samples run")
+        if phase_weight is None:
+            phase_weight = 1.0
+        extra = blend_phase(matrices, phase_inputs(phase, hashes, rows, chars), phase_weight)
+    vocab = read_vocab(model_path / "vocab.txt")
+    model = load_model(model_path, threads)
+    if model.config.vocab_size != len(vocab):
+        raise ValueError("model vocabulary size mismatch")
+    if bf16:
+        model = model.bfloat16()
+    import torch
+
+    result, details = one_pass(
+        model, vocab, rows, chars, matrices, pred, schedule, samples, review_limit
+    )
+    if extra is not None:
+        # Keep the original eligibility gate. The broader phase shortlist is for readers.
+        initial = dict(prediction=result, **details)
+        result, details = one_pass(
+            model, vocab, rows, chars, extra, result, schedule, samples, None
+        )
+        details.update(
+            first_pass=initial,
+            phase_weight=phase_weight,
+            phase={name: digest(phase / name) for name in ("clues.json", "scores.npz")},
+        )
     fresh(out)
     write_json(out / "prediction.json", result)
     write_json(
         out / "audit.json",
         dict(
-            changes=changes,
-            protected=protected,
+            **details,
             inputs=hashes,
             review_limit=review_limit,
             bf16=bf16,
@@ -299,7 +366,6 @@ def review(folder, out, model_path, *, threads=4, bf16=False, review_limit=None)
             torch_version=torch.__version__,
             schedule=schedule,
             samples=samples,
-            rounds=len(history),
             prediction=digest(out / "prediction.json"),
         ),
     )
@@ -314,6 +380,10 @@ def main(argv=None):
     p.add_argument("--threads", type=int, default=4)
     p.add_argument("--bf16", action="store_true", help="opt in to bfloat16 CPU inference")
     p.add_argument("--review-limit", type=float, help="optional alternate point visual threshold")
+    p.add_argument("--phase", type=Path, help="second samples pass with a point_phase table")
+    p.add_argument(
+        "--phase-weight", type=float, help="new cost share in second pass (0 to 1, default 1)"
+    )
     args = p.parse_args(argv)
     review(
         args.folder,
@@ -322,6 +392,8 @@ def main(argv=None):
         threads=args.threads,
         bf16=args.bf16,
         review_limit=args.review_limit,
+        phase=args.phase,
+        phase_weight=args.phase_weight,
     )
 
 

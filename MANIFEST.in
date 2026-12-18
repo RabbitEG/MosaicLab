@@ -4,6 +4,7 @@ include scripts/single_image.py scripts/constrained_local.py
 include scripts/regression.py scripts/rerank_local.py
 include scripts/masked_local.py scripts/pipeline.py
 include scripts/point_mixture.py scripts/point_edges.py
+include scripts/phase_raster.py scripts/point_phase.py
 include scripts/notice_local.py scripts/phrase_overlap.py scripts/word_review.py scripts/margin_review.py
 recursive-include docs *.md
 recursive-include tests *.py
