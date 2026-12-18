@@ -42,6 +42,8 @@ python scripts/context_local.py runs/single --model private/bert-base-chinese \
 - 默认新字必须在原字位的过线表里。point 可额外指定 `--review-limit 21` 做更宽松的对照。该数值直接替换原视觉代价上限。检查 `in_table` 为 false 的改动，单独报告这次结果。samples 只使用原表。
 - 该步骤沿用已有字数和排版。选错了数字或英文字母的位置，换字可能无法修复。模型可能把少见专名改成常用词。
 
+要比较多种字宽假设，继续用[多套排版和逐字复核](layouts.md)。可以用本地模型选择整行排版，也可以导出不带首选文字的候选表。
+
 ## 受候选约束的模型提案
 
 准备本地因果模型及其 tokenizer，在装有 PyTorch、Transformers 和 safetensors 的环境运行。此步骤可选，不需要上一步启用模型。

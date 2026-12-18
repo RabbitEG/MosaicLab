@@ -1,5 +1,5 @@
 include scripts/check_dist.py
-include scripts/context_local.py
+include scripts/context_local.py scripts/layout_review.py scripts/card_rerank.py
 include scripts/single_image.py scripts/constrained_local.py
 include scripts/regression.py scripts/rerank_local.py
 include scripts/masked_local.py scripts/pipeline.py

@@ -60,3 +60,11 @@ dist/
 **/recipe.json
 **/coverage.json
 **/proposals.json
+
+# Multi-layout measurements, portable review cards and replies
+**/layouts.json
+**/layout-coverage.json
+**/cards.json
+**/short.txt
+**/vote.json
+**/votes.json
